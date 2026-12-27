@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --bg-app: #f6f7f4;
+    --bg-sidebar: #ffffff;
+    --bg-card: #ffffff;
+    --bg-card-elevated: #f1f3ee;
+    --border-subtle: #e4e7df;
+    --text-primary: #141714;
+    --text-secondary: #5a6359;
+    --text-muted: #848e82;
+    --accent-lime: #8eb839;
+    --accent-lime-bright: #a8d44e;
+    --accent-sage: #425a2b;
+  }
+
+  .dark {
+    --bg-app: #0c0e0d;
+    --bg-sidebar: #111412;
+    --bg-card: #151916;
+    --bg-card-elevated: #1b201d;
+    --border-subtle: rgba(255, 255, 255, 0.075);
+    --text-primary: #f2f5f0;
+    --text-secondary: #a1aba0;
+    --text-muted: #6f786e;
+    --accent-lime: #a9d155;
+    --accent-lime-bright: #bae068;
+    --accent-sage: #2e3d22;
+  }
+
+  html {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+}
+
+.font-display {
+  font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+}
+
+/* Subtle custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(130, 145, 125, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(130, 145, 125, 0.45);
+}
