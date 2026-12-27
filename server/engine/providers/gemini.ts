@@ -1,3 +1,4 @@
+import https from 'node:https';
 import type {
   AIProviderAdapter,
   ProviderCallParams,
@@ -28,42 +29,182 @@ function sanitizeGoogleError(rawBody: string, apiKey: string): string {
   } catch {
     // keep rawBody slice
   }
-  // Never leak API key in logs or responses
   if (apiKey) {
     msg = msg.split(apiKey).join('[REDACTED]');
   }
   return msg.replace(/\s+/g, ' ').trim().slice(0, 260);
 }
 
-async function fetchWithRetry(
-  url: string,
-  init: RequestInit,
-  timeoutMs: number,
+interface HttpResponseResult {
+  status: number;
+  body: string;
+  timings: {
+    dnsMs: number;
+    tlsMs: number;
+    sentMs: number;
+    ttfbMs: number;
+    totalMs: number;
+  };
+}
+
+function httpsRequestWithLifecycle(
+  urlStr: string,
+  options: {
+    method: 'GET' | 'POST';
+    headers: Record<string, string>;
+    body?: string;
+    connectTimeoutMs: number;
+    responseTimeoutMs: number;
+    label: string;
+    modelId: string;
+  },
+): Promise<HttpResponseResult> {
+  return new Promise((resolve, reject) => {
+    const url = new URL(urlStr);
+    const tStart = Date.now();
+    let tDns = 0;
+    let tTls = 0;
+    let tSent = 0;
+    let tTtfb = 0;
+    let phase: 'dns' | 'tls' | 'sending' | 'waiting_response' = 'dns';
+    let settled = false;
+
+    console.info(
+      `[${options.label}] Request started | provider=gemini | model=${options.modelId} | endpoint=${url.origin}${url.pathname}`,
+    );
+
+    const req = https.request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port || 443,
+        path: `${url.pathname}${url.search}`,
+        method: options.method,
+        headers: options.headers,
+        family: 4, // Prefer IPv4 to avoid Windows dual-stack IPv6 stall
+      },
+      (res) => {
+        tTtfb = Date.now() - tStart;
+        phase = 'waiting_response';
+        console.info(
+          `[${options.label}] Response received | status=${res.statusCode} | ttfb=${tTtfb}ms`,
+        );
+
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          clearTimeout(connectTimer);
+          clearTimeout(responseTimer);
+          if (settled) return;
+          settled = true;
+          const totalMs = Date.now() - tStart;
+          const body = Buffer.concat(chunks).toString('utf8');
+          console.info(
+            `[${options.label}] Completed | status=${res.statusCode} | total=${totalMs}ms`,
+          );
+          resolve({
+            status: res.statusCode || 0,
+            body,
+            timings: {
+              dnsMs: tDns,
+              tlsMs: tTls,
+              sentMs: tSent,
+              ttfbMs: tTtfb,
+              totalMs,
+            },
+          });
+        });
+      },
+    );
+
+    const connectTimer = setTimeout(() => {
+      if (settled) return;
+      if (phase === 'dns' || phase === 'tls') {
+        settled = true;
+        req.destroy(
+          new Error(
+            `Connection timeout (${options.connectTimeoutMs}ms) during ${phase.toUpperCase()} phase.`,
+          ),
+        );
+      }
+    }, options.connectTimeoutMs);
+
+    const responseTimer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      req.destroy(
+        new Error(
+          `Response timeout (${options.responseTimeoutMs}ms) while ${phase.replace('_', ' ')}.`,
+        ),
+      );
+    }, options.responseTimeoutMs);
+
+    req.on('socket', (socket) => {
+      socket.on('lookup', () => {
+        tDns = Date.now() - tStart;
+        phase = 'tls';
+      });
+      socket.on('secureConnect', () => {
+        tTls = Date.now() - tStart;
+        phase = 'sending';
+      });
+    });
+
+    req.on('finish', () => {
+      tSent = Date.now() - tStart;
+      phase = 'waiting_response';
+      console.info(
+        `[${options.label}] Google API request sent | dns=${tDns}ms | tls=${tTls}ms | sent=${tSent}ms`,
+      );
+    });
+
+    req.on('error', (err) => {
+      clearTimeout(connectTimer);
+      clearTimeout(responseTimer);
+      if (settled) return;
+      settled = true;
+      const totalMs = Date.now() - tStart;
+      console.warn(
+        `[${options.label}] Request failed | phase=${phase} | duration=${totalMs}ms | error="${err.message}"`,
+      );
+      reject(err);
+    });
+
+    if (options.body) {
+      req.write(options.body);
+    }
+    req.end();
+  });
+}
+
+async function requestWithRetry(
+  urlStr: string,
+  options: {
+    method: 'GET' | 'POST';
+    headers: Record<string, string>;
+    body?: string;
+    connectTimeoutMs: number;
+    responseTimeoutMs: number;
+    label: string;
+    modelId: string;
+  },
   maxRetries = 1,
-): Promise<Response> {
+): Promise<HttpResponseResult> {
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      const res = await fetch(url, {
-        ...init,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      // Retry only on transient 5xx errors
+      const res = await httpsRequestWithLifecycle(urlStr, options);
       if (res.status >= 500 && attempt < maxRetries) {
-        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
         continue;
       }
       return res;
     } catch (err) {
       lastError = err;
-      const isTimeout =
-        err instanceof Error &&
-        (err.name === 'TimeoutError' ||
-          err.name === 'AbortError' ||
-          err.message.toLowerCase().includes('timeout'));
-      // Retry transient network errors, not explicit timeouts
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      const isTimeout = msg.includes('timeout');
       if (!isTimeout && attempt < maxRetries) {
-        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
         continue;
       }
       throw err;
@@ -85,45 +226,43 @@ export const geminiAdapter: AIProviderAdapter = {
     const base = resolveGeminiBaseUrl(baseUrl);
     const url = `${base}/models/${encodeURIComponent(cleanModel)}:generateContent`;
 
-    const startedAt = Date.now();
-    const res = await fetchWithRetry(
+    const payload = JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: systemPrompt }],
+      },
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: userPrompt }],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.35,
+        maxOutputTokens: 32768,
+        responseMimeType: 'application/json',
+      },
+    });
+
+    const res = await requestWithRetry(
       url,
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'Content-Length': String(Buffer.byteLength(payload)),
           'x-goog-api-key': apiKey,
         },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: systemPrompt }],
-          },
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: userPrompt }],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.35,
-            maxOutputTokens: 32768,
-            responseMimeType: 'application/json',
-          },
-        }),
+        body: payload,
+        connectTimeoutMs: 12000,
+        responseTimeoutMs: timeoutMs,
+        label: 'gemini:generateJson',
+        modelId: cleanModel,
       },
-      timeoutMs,
       1,
     );
 
-    const durationMs = Date.now() - startedAt;
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      const cleanErr = sanitizeGoogleError(errText, apiKey);
-      console.warn(
-        `[gemini:generateJson] status=${res.status} model=${cleanModel} duration=${durationMs}ms error="${cleanErr}"`,
-      );
-
+    if (res.status < 200 || res.status >= 300) {
+      const cleanErr = sanitizeGoogleError(res.body, apiKey);
       if (
         res.status === 401 ||
         res.status === 403 ||
@@ -140,11 +279,7 @@ export const geminiAdapter: AIProviderAdapter = {
       throw new Error(`PROVIDER_ERROR (${res.status}): ${cleanErr}`);
     }
 
-    console.info(
-      `[gemini:generateJson] status=${res.status} model=${cleanModel} duration=${durationMs}ms`,
-    );
-
-    const data = (await res.json()) as {
+    const data = JSON.parse(res.body) as {
       candidates?: { content?: { parts?: { text?: string }[] } }[];
     };
     const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -160,46 +295,43 @@ export const geminiAdapter: AIProviderAdapter = {
     baseUrl,
   }: ProviderTestParams): Promise<ProviderTestResult> {
     const cleanModel = model.replace(/^models\//, '');
-    const startedAt = Date.now();
 
     try {
       const base = resolveGeminiBaseUrl(baseUrl);
       const url = `${base}/models/${encodeURIComponent(cleanModel)}:generateContent`;
 
-      // Minimal test prompt with x-goog-api-key header (never query string)
-      const res = await fetchWithRetry(
+      const payload = JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
+        generationConfig: { maxOutputTokens: 64 },
+      });
+
+      const res = await requestWithRetry(
         url,
         {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            'Content-Length': String(Buffer.byteLength(payload)),
             'x-goog-api-key': apiKey,
           },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: 'Ping' }] }],
-            generationConfig: { maxOutputTokens: 8 },
-          }),
+          body: payload,
+          connectTimeoutMs: 10000,
+          responseTimeoutMs: 45000,
+          label: 'gemini:testConnection',
+          modelId: cleanModel,
         },
-        20000,
         1,
       );
 
-      const durationMs = Date.now() - startedAt;
+      if (res.status < 200 || res.status >= 300) {
+        const cleanErr = sanitizeGoogleError(res.body, apiKey);
 
-      if (!res.ok) {
-        const rawErr = await res.text().catch(() => '');
-        const cleanErr = sanitizeGoogleError(rawErr, apiKey);
-        console.warn(
-          `[gemini:testConnection] provider=gemini model=${cleanModel} status=${res.status} duration=${durationMs}ms error="${cleanErr}"`,
-        );
-
-        // 401/403 or 400 API key invalid
         if (
           res.status === 401 ||
           res.status === 403 ||
           (res.status === 400 &&
             (cleanErr.toLowerCase().includes('api key') ||
-              rawErr.includes('API_KEY_INVALID')))
+              res.body.includes('API_KEY_INVALID')))
         ) {
           return {
             ok: false,
@@ -208,16 +340,19 @@ export const geminiAdapter: AIProviderAdapter = {
           };
         }
 
-        // 404 Unsupported model -> fetch live available models for this key
         if (res.status === 404) {
           let availableModels: string[] | undefined;
           try {
-            const listRes = await fetch(`${base}/models`, {
+            const listRes = await httpsRequestWithLifecycle(`${base}/models`, {
+              method: 'GET',
               headers: { 'x-goog-api-key': apiKey },
-              signal: AbortSignal.timeout(10000),
+              connectTimeoutMs: 8000,
+              responseTimeoutMs: 12000,
+              label: 'gemini:listModels',
+              modelId: cleanModel,
             });
-            if (listRes.ok) {
-              const listData = (await listRes.json()) as {
+            if (listRes.status >= 200 && listRes.status < 300) {
+              const listData = JSON.parse(listRes.body) as {
                 models?: { name: string; supportedGenerationMethods?: string[] }[];
               };
               availableModels = (listData.models || [])
@@ -228,18 +363,17 @@ export const geminiAdapter: AIProviderAdapter = {
                 .filter((id) => id.startsWith('gemini-'));
             }
           } catch {
-            // ignore list failure
+            // non-fatal
           }
 
           return {
             ok: false,
             status: 'Connection Failed',
-            message: `Model "${cleanModel}" is not supported by your Gemini API (${cleanErr}).`,
+            message: `Model "${cleanModel}" was not found on Google Gemini API (${cleanErr}).`,
             availableModels,
           };
         }
 
-        // 429 Quota / rate limit
         if (res.status === 429) {
           return {
             ok: false,
@@ -248,7 +382,14 @@ export const geminiAdapter: AIProviderAdapter = {
           };
         }
 
-        // 5xx or other HTTP errors
+        if (res.status >= 500) {
+          return {
+            ok: false,
+            status: 'Connection Failed',
+            message: `Google Gemini server error (${res.status}): ${cleanErr}`,
+          };
+        }
+
         return {
           ok: false,
           status: 'Connection Failed',
@@ -256,15 +397,19 @@ export const geminiAdapter: AIProviderAdapter = {
         };
       }
 
-      // Optionally fetch supported models list so UI can filter accurately
+      // Fetch supported models list (non-blocking if it fails)
       let availableModels: string[] | undefined;
       try {
-        const listRes = await fetch(`${base}/models`, {
+        const listRes = await httpsRequestWithLifecycle(`${base}/models`, {
+          method: 'GET',
           headers: { 'x-goog-api-key': apiKey },
-          signal: AbortSignal.timeout(8000),
+          connectTimeoutMs: 8000,
+          responseTimeoutMs: 12000,
+          label: 'gemini:listModels',
+          modelId: cleanModel,
         });
-        if (listRes.ok) {
-          const listData = (await listRes.json()) as {
+        if (listRes.status >= 200 && listRes.status < 300) {
+          const listData = JSON.parse(listRes.body) as {
             models?: { name: string; supportedGenerationMethods?: string[] }[];
           };
           availableModels = (listData.models || [])
@@ -278,37 +423,19 @@ export const geminiAdapter: AIProviderAdapter = {
         // non-fatal
       }
 
-      console.info(
-        `[gemini:testConnection] provider=gemini model=${cleanModel} status=${res.status} duration=${durationMs}ms ok=true`,
-      );
-
       return {
         ok: true,
         status: 'Connected',
-        message: `Connected to Google Gemini (${cleanModel}) in ${durationMs} ms.`,
+        message: `Connected to Google Gemini (${cleanModel}) in ${res.timings.totalMs} ms.`,
         availableModels,
       };
     } catch (err) {
-      const durationMs = Date.now() - startedAt;
       const rawMsg = err instanceof Error ? err.message : 'Network error';
       const cleanMsg = sanitizeGoogleError(rawMsg, apiKey);
-      const isTimeout =
-        err instanceof Error &&
-        (err.name === 'TimeoutError' ||
-          err.name === 'AbortError' ||
-          rawMsg.toLowerCase().includes('timeout') ||
-          rawMsg.toLowerCase().includes('abort'));
-
-      console.warn(
-        `[gemini:testConnection] provider=gemini model=${cleanModel} status=NETWORK_ERROR duration=${durationMs}ms timeout=${isTimeout} error="${cleanMsg}"`,
-      );
-
       return {
         ok: false,
         status: 'Connection Failed',
-        message: isTimeout
-          ? `Connection timed out after ${Math.round(durationMs / 1000)}s reaching Google Gemini API.`
-          : `Network error: ${cleanMsg}`,
+        message: cleanMsg,
       };
     }
   },
