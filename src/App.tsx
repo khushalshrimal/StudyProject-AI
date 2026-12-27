@@ -1,122 +1,145 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useMemo, useState } from 'react';
+import { Sidebar } from './components/layout/Sidebar';
+import { TopNav } from './components/layout/TopNav';
+import { HeroBanner } from './components/dashboard/HeroBanner';
+import { StatsGrid } from './components/dashboard/StatsGrid';
+import { TodaySchedule } from './components/dashboard/TodaySchedule';
+import { QuickActions } from './components/dashboard/QuickActions';
+import { RecentActivity } from './components/dashboard/RecentActivity';
+import { PlaceholderView } from './components/PlaceholderView';
+import {
+  INITIAL_NOTIFICATIONS,
+  RECENT_ACTIVITIES,
+  TODAY_SCHEDULE,
+} from './data/mockData';
+import { useTheme } from './hooks/useTheme';
+import type { NotificationItem, RouteId } from './types/dashboard';
 
-function App() {
-  const [count, setCount] = useState(0)
+export function App() {
+  const { theme, toggleTheme } = useTheme();
+  const [activeRoute, setActiveRoute] = useState<RouteId>('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [notifications, setNotifications] =
+    useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    window.setTimeout(() => {
+      setToastMessage((curr) => (curr === msg ? null : curr));
+    }, 3000);
+  };
+
+  const handleMarkAllRead = () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
+  };
+
+  const handleToggleNotificationRead = (id: string) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, unread: false } : n)),
+    );
+  };
+
+  const handleExploreFeatures = () => {
+    const el = document.getElementById('quick-actions-section');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
+
+  const filteredSchedule = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return TODAY_SCHEDULE;
+    return TODAY_SCHEDULE.filter(
+      (item) =>
+        item.subject.toLowerCase().includes(q) ||
+        item.status.toLowerCase().includes(q) ||
+        item.room.toLowerCase().includes(q),
+    );
+  }, [searchQuery]);
+
+  const filteredActivities = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return RECENT_ACTIVITIES;
+    return RECENT_ACTIVITIES.filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        (item.highlight && item.highlight.toLowerCase().includes(q)),
+    );
+  }, [searchQuery]);
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
+    <div className="flex min-h-screen bg-[#f6f7f4] text-[#141714] dark:bg-[#0c0e0d] dark:text-[#f2f5f0]">
+      <Sidebar
+        activeRoute={activeRoute}
+        onSelectRoute={setActiveRoute}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        onUpgradeClick={() =>
+          showToast('Studyproject AI Pro plans are launching soon!')
+        }
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopNav
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          notifications={notifications}
+          onMarkAllRead={handleMarkAllRead}
+          onToggleNotificationRead={handleToggleNotificationRead}
+          onNavigate={setActiveRoute}
+        />
+
+        <main className="mx-auto w-full max-w-[1400px] flex-1 space-y-5 p-4 sm:p-6 lg:p-7">
+          {activeRoute === 'dashboard' ? (
+            <>
+              <HeroBanner onExploreFeatures={handleExploreFeatures} />
+              <StatsGrid />
+              <section
+                aria-label="Schedule, quick actions, and recent activity"
+                className="grid grid-cols-1 gap-5 lg:grid-cols-12"
+              >
+                <div className="lg:col-span-4">
+                  <TodaySchedule
+                    items={filteredSchedule}
+                    onViewAll={setActiveRoute}
+                  />
+                </div>
+                <div className="lg:col-span-4">
+                  <QuickActions onActionSelect={setActiveRoute} />
+                </div>
+                <div className="lg:col-span-4">
+                  <RecentActivity
+                    items={filteredActivities}
+                    onViewAll={setActiveRoute}
+                  />
+                </div>
+              </section>
+            </>
+          ) : (
+            <PlaceholderView
+              route={activeRoute}
+              onBackToDashboard={() => setActiveRoute('dashboard')}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Subtle Toast */}
+      {toastMessage && (
+        <div
+          role="status"
+          className="fixed right-5 bottom-5 z-50 rounded-xl border border-[#8eb839]/35 bg-[#1b2218] px-4 py-2.5 text-[13px] font-medium text-[#e9f5d5] shadow-lg"
         >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
+          {toastMessage}
         </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+      )}
+    </div>
+  );
 }
 
-export default App
+export default App;
