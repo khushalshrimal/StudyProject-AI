@@ -1,73 +1,60 @@
 import React from 'react';
-import {
-  ArrowRight,
-  BookOpen,
-  Bot,
-  CalendarCheck,
-  FileCode2,
-  History,
-} from 'lucide-react';
-import type { ActivityItem, RouteId } from '../../types/dashboard';
+import { Bot, CalendarClock, FileCode2, History } from 'lucide-react';
+import type { ActivityEntry } from '../../types/dashboard';
 
 interface RecentActivityProps {
-  items: ActivityItem[];
-  onViewAll: (route: RouteId) => void;
+  items: ActivityEntry[];
 }
 
 const ACTIVITY_ICON_MAP: Record<
-  ActivityItem['type'],
+  ActivityEntry['category'],
   { Icon: React.ComponentType<{ className?: string }>; badgeClass: string }
 > = {
   notes: {
     Icon: FileCode2,
     badgeClass:
-      'bg-[#f0e9fc] text-[#6d40b5] dark:bg-[#251e33] dark:text-[#b494f6]',
+      'bg-[#f59e0b]/12 text-[#b45309] dark:bg-[#fbbf24]/15 dark:text-[#fcd34d]',
   },
   teacher: {
     Icon: Bot,
     badgeClass:
-      'bg-[#e7f3dc] text-[#4f7719] dark:bg-[#1e2a18] dark:text-[#a9d155]',
+      'bg-[#8b5cf6]/12 text-[#6d28d9] dark:bg-[#a78bfa]/15 dark:text-[#c4b5fd]',
   },
   attendance: {
-    Icon: CalendarCheck,
+    Icon: CalendarClock,
     badgeClass:
-      'bg-[#dff3e8] text-[#1c7c54] dark:bg-[#162d23] dark:text-[#4ade80]',
-  },
-  course: {
-    Icon: BookOpen,
-    badgeClass:
-      'bg-[#fdf3da] text-[#b47b11] dark:bg-[#2a2213] dark:text-[#f5c451]',
+      'bg-[#06b6d4]/12 text-[#0e7490] dark:bg-[#22d3ee]/15 dark:text-[#67e8f9]',
   },
 };
 
-export const RecentActivity: React.FC<RecentActivityProps> = ({ items, onViewAll }) => {
+export const RecentActivity: React.FC<RecentActivityProps> = ({ items }) => {
   return (
     <div className="flex h-full flex-col rounded-2xl border border-black/8 bg-white p-5 shadow-xs dark:border-white/[0.07] dark:bg-[#151916]">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="font-display text-[16px] font-semibold text-[#141714] dark:text-[#f2f5f0]">
+        <h2 className="font-display text-[15.5px] font-semibold text-[#141714] dark:text-[#f2f5f0]">
           Recent Activity
         </h2>
-        <button
-          type="button"
-          onClick={() => onViewAll('performance')}
-          className="inline-flex items-center gap-1 text-[12px] font-medium text-[#5f841d] transition-colors hover:text-[#476414] dark:text-[#a9d155] dark:hover:text-[#c3e46d]"
-        >
-          <span>View All</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+        <span className="text-[11.5px] font-medium text-[#7c857b] dark:text-[#788276]">
+          Live log
+        </span>
       </div>
 
       {items.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-black/10 py-8 text-center dark:border-white/10">
-          <History className="mb-2 h-6 w-6 text-[#8b9489]" />
-          <p className="text-[13px] text-[#6d766b] dark:text-[#869084]">
-            No matching activity found.
+        <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-black/10 bg-[#fafbf8] px-4 py-7 text-center dark:border-white/[0.08] dark:bg-[#121613]">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#84cc16]/12 text-[#4d7c0f] dark:bg-[#a9d155]/15 dark:text-[#bae068]">
+            <History className="h-5 w-5" />
+          </div>
+          <p className="mt-3 text-[13px] font-semibold text-[#1d231c] dark:text-[#e6ebe4]">
+            No recent activity yet
+          </p>
+          <p className="mt-1 max-w-[240px] text-[12px] leading-relaxed text-[#6b7469] dark:text-[#869084]">
+            Your AI Teacher sessions, generated notes, and attendance updates will show up here.
           </p>
         </div>
       ) : (
         <div className="flex-1 space-y-2.5">
           {items.map((item) => {
-            const { Icon, badgeClass } = ACTIVITY_ICON_MAP[item.type];
+            const { Icon, badgeClass } = ACTIVITY_ICON_MAP[item.category];
             return (
               <div
                 key={item.id}
@@ -80,12 +67,7 @@ export const RecentActivity: React.FC<RecentActivityProps> = ({ items, onViewAll
                     <Icon className="h-4 w-4" />
                   </div>
                   <p className="text-[13px] leading-snug text-[#2f372e] dark:text-[#d5ddd3]">
-                    {item.title}{' '}
-                    {item.highlight && (
-                      <span className="font-semibold text-[#141714] dark:text-[#f2f5f0]">
-                        {item.highlight}
-                      </span>
-                    )}
+                    {item.title}
                   </p>
                 </div>
 

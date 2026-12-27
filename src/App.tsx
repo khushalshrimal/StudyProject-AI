@@ -1,71 +1,68 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopNav } from './components/layout/TopNav';
 import { HeroBanner } from './components/dashboard/HeroBanner';
-import { StatsGrid } from './components/dashboard/StatsGrid';
-import { TodaySchedule } from './components/dashboard/TodaySchedule';
-import { QuickActions } from './components/dashboard/QuickActions';
+import { FeatureHeroGrid } from './components/dashboard/FeatureHeroGrid';
+import { QuickAccess } from './components/dashboard/QuickAccess';
+import { RecentNotes } from './components/dashboard/RecentNotes';
 import { RecentActivity } from './components/dashboard/RecentActivity';
 import { PlaceholderView } from './components/PlaceholderView';
 import {
-  INITIAL_NOTIFICATIONS,
-  RECENT_ACTIVITIES,
-  TODAY_SCHEDULE,
+  HERO_FEATURES,
+  RECENT_ACTIVITY,
+  RECENT_NOTES,
 } from './data/mockData';
 import { useTheme } from './hooks/useTheme';
-import type { NotificationItem, RouteId } from './types/dashboard';
+import type { RouteId } from './types/dashboard';
+
+const ROUTE_PATHS: Record<RouteId, string> = {
+  dashboard: '/',
+  'ai-teacher': '/ai-teacher',
+  'html-notes': '/html-notes',
+  attendance: '/attendance',
+  progress: '/progress',
+  settings: '/settings',
+};
+
+function resolveRouteFromPath(pathname: string): RouteId {
+  const entry = (Object.entries(ROUTE_PATHS) as [RouteId, string][]).find(
+    ([, path]) => path === pathname,
+  );
+  return entry ? entry[0] : 'dashboard';
+}
 
 export function App() {
   const { theme, toggleTheme } = useTheme();
-  const [activeRoute, setActiveRoute] = useState<RouteId>('dashboard');
+  const [activeRoute, setActiveRoute] = useState<RouteId>(() =>
+    resolveRouteFromPath(window.location.pathname),
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [notifications, setNotifications] =
-    useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    window.setTimeout(() => {
-      setToastMessage((curr) => (curr === msg ? null : curr));
-    }, 3000);
-  };
+  useEffect(() => {
+    const handlePopState = () => {
+      setActiveRoute(resolveRouteFromPath(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
-  const handleMarkAllRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
-  };
-
-  const handleToggleNotificationRead = (id: string) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, unread: false } : n)),
-    );
-  };
-
-  const handleExploreFeatures = () => {
-    const el = document.getElementById('quick-actions-section');
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const handleNavigate = (route: RouteId) => {
+    setActiveRoute(route);
+    const targetPath = ROUTE_PATHS[route];
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
     }
   };
 
-  const filteredSchedule = useMemo(() => {
+  const filteredFeatures = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return TODAY_SCHEDULE;
-    return TODAY_SCHEDULE.filter(
-      (item) =>
-        item.subject.toLowerCase().includes(q) ||
-        item.status.toLowerCase().includes(q) ||
-        item.room.toLowerCase().includes(q),
-    );
-  }, [searchQuery]);
-
-  const filteredActivities = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return RECENT_ACTIVITIES;
-    return RECENT_ACTIVITIES.filter(
-      (item) =>
-        item.title.toLowerCase().includes(q) ||
-        (item.highlight && item.highlight.toLowerCase().includes(q)),
+    if (!q) return HERO_FEATURES;
+    return HERO_FEATURES.filter(
+      (f) =>
+        f.title.toLowerCase().includes(q) ||
+        f.description.toLowerCase().includes(q) ||
+        f.tag.toLowerCase().includes(q),
     );
   }, [searchQuery]);
 
@@ -73,12 +70,9 @@ export function App() {
     <div className="flex min-h-screen bg-[#f6f7f4] text-[#141714] dark:bg-[#0c0e0d] dark:text-[#f2f5f0]">
       <Sidebar
         activeRoute={activeRoute}
-        onSelectRoute={setActiveRoute}
+        onSelectRoute={handleNavigate}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
-        onUpgradeClick={() =>
-          showToast('Studyproject AI Pro plans are launching soon!')
-        }
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -88,56 +82,45 @@ export function App() {
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          notifications={notifications}
-          onMarkAllRead={handleMarkAllRead}
-          onToggleNotificationRead={handleToggleNotificationRead}
-          onNavigate={setActiveRoute}
+          onNavigate={handleNavigate}
         />
 
-        <main className="mx-auto w-full max-w-[1400px] flex-1 space-y-5 p-4 sm:p-6 lg:p-7">
+        <main className="mx-auto w-full max-w-[1360px] flex-1 space-y-6 p-4 sm:p-6 lg:p-7">
           {activeRoute === 'dashboard' ? (
             <>
-              <HeroBanner onExploreFeatures={handleExploreFeatures} />
-              <StatsGrid />
+              <HeroBanner />
+
+              <FeatureHeroGrid
+                features={filteredFeatures}
+                onNavigate={handleNavigate}
+              />
+
               <section
-                aria-label="Schedule, quick actions, and recent activity"
+                aria-label="Quick access, recent notes, and recent activity"
                 className="grid grid-cols-1 gap-5 lg:grid-cols-12"
               >
                 <div className="lg:col-span-4">
-                  <TodaySchedule
-                    items={filteredSchedule}
-                    onViewAll={setActiveRoute}
+                  <QuickAccess onNavigate={handleNavigate} />
+                </div>
+                <div className="lg:col-span-4">
+                  <RecentNotes
+                    notes={RECENT_NOTES}
+                    onCreateNotes={handleNavigate}
                   />
                 </div>
                 <div className="lg:col-span-4">
-                  <QuickActions onActionSelect={setActiveRoute} />
-                </div>
-                <div className="lg:col-span-4">
-                  <RecentActivity
-                    items={filteredActivities}
-                    onViewAll={setActiveRoute}
-                  />
+                  <RecentActivity items={RECENT_ACTIVITY} />
                 </div>
               </section>
             </>
           ) : (
             <PlaceholderView
               route={activeRoute}
-              onBackToDashboard={() => setActiveRoute('dashboard')}
+              onBackToDashboard={() => handleNavigate('dashboard')}
             />
           )}
         </main>
       </div>
-
-      {/* Subtle Toast */}
-      {toastMessage && (
-        <div
-          role="status"
-          className="fixed right-5 bottom-5 z-50 rounded-xl border border-[#8eb839]/35 bg-[#1b2218] px-4 py-2.5 text-[13px] font-medium text-[#e9f5d5] shadow-lg"
-        >
-          {toastMessage}
-        </div>
-      )}
     </div>
   );
 }

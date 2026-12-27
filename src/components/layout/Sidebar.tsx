@@ -1,19 +1,15 @@
 import React from 'react';
 import {
   Bot,
-  BookOpen,
-  CalendarCheck,
-  ChevronDown,
-  ChevronRight,
-  Crown,
+  CalendarClock,
   FileCode2,
   GraduationCap,
   LayoutDashboard,
   Settings,
-  TrendingUp,
+  Sparkles,
   X,
 } from 'lucide-react';
-import { NAV_ITEMS, STUDENT_PROFILE } from '../../data/mockData';
+import { NAV_ITEMS } from '../../data/mockData';
 import type { NavItem, RouteId } from '../../types/dashboard';
 
 interface SidebarProps {
@@ -21,16 +17,13 @@ interface SidebarProps {
   onSelectRoute: (route: RouteId) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
-  onUpgradeClick: () => void;
 }
 
 const ICON_MAP: Record<NavItem['iconName'], React.ComponentType<{ className?: string }>> = {
   LayoutDashboard,
   Bot,
   FileCode2,
-  CalendarCheck,
-  BookOpen,
-  TrendingUp,
+  CalendarClock,
   Settings,
 };
 
@@ -39,7 +32,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectRoute,
   mobileOpen,
   onCloseMobile,
-  onUpgradeClick,
 }) => {
   const handleNavClick = (route: RouteId) => {
     onSelectRoute(route);
@@ -58,7 +50,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[252px] shrink-0 flex-col border-r border-black/8 bg-white transition-transform duration-250 ease-out dark:border-white/[0.07] dark:bg-[#111412] lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-[256px] shrink-0 flex-col border-r border-black/8 bg-white transition-transform duration-250 ease-out dark:border-white/[0.07] dark:bg-[#111412] lg:static lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -96,7 +88,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-3" aria-label="Main navigation">
           {NAV_ITEMS.map((item) => {
             const Icon = ICON_MAP[item.iconName];
-            const isActive = activeRoute === item.id;
+            const isActive =
+              activeRoute === item.id ||
+              (item.id === 'dashboard' && activeRoute === 'progress');
 
             return (
               <button
@@ -126,46 +120,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
           })}
         </nav>
 
-        {/* Bottom Section: Upgrade + Profile */}
-        <div className="space-y-3 border-t border-black/6 p-3.5 dark:border-white/[0.06]">
-          <button
-            type="button"
-            onClick={onUpgradeClick}
-            className="group flex w-full items-center gap-3 rounded-2xl border border-[#d6b25e]/35 bg-gradient-to-br from-[#fdf8eb] to-[#f7efd7] p-3 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#d6b25e]/60 hover:shadow-md dark:border-[#c89d3c]/25 dark:from-[#211c12] dark:to-[#171510] dark:hover:border-[#c89d3c]/45"
-          >
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#e7bd4b]/20 text-[#b78516] dark:bg-[#e7bd4b]/15 dark:text-[#f0c659]">
-              <Crown className="h-[18px] w-[18px]" />
+        {/* Bottom Workspace Info */}
+        <div className="border-t border-black/6 p-3.5 dark:border-white/[0.06]">
+          <div className="rounded-2xl border border-[#8eb839]/20 bg-[#f4f8ec] p-3.5 dark:border-[#a9d155]/15 dark:bg-[#171e14]">
+            <div className="flex items-center gap-2 text-[12px] font-semibold text-[#3f5916] dark:text-[#bae068]">
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>AI Study Workspace</span>
             </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-semibold text-[#231d10] dark:text-[#f3ead1]">
-                Upgrade to Pro
-              </div>
-              <div className="truncate text-[11px] text-[#7a6b48] dark:text-[#a69874]">
-                Unlock more features
-              </div>
-            </div>
-            <ChevronRight className="h-4 w-4 shrink-0 text-[#9c8652] transition-transform group-hover:translate-x-0.5 dark:text-[#a69874]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleNavClick('settings')}
-            className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.04]"
-          >
-            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#344926] to-[#1e2a17] text-xs font-bold text-[#d4eb9c] ring-2 ring-[#a9d155]/30">
-              {STUDENT_PROFILE.initials}
-              <span className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#7fc241] dark:border-[#111412]" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] font-semibold text-[#141714] dark:text-[#eef2ec]">
-                {STUDENT_PROFILE.name}
-              </div>
-              <div className="truncate text-[11px] text-[#6d766b] dark:text-[#869084]">
-                {STUDENT_PROFILE.program}
-              </div>
-            </div>
-            <ChevronDown className="h-4 w-4 shrink-0 text-[#7c857b]" />
-          </button>
+            <p className="mt-1 text-[11.5px] leading-relaxed text-[#5c6858] dark:text-[#95a292]">
+              All four study tools unified in one calm, focused space.
+            </p>
+          </div>
         </div>
       </aside>
     </>

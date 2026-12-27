@@ -1,20 +1,24 @@
 import React from 'react';
-import { ArrowRight, Sparkles } from 'lucide-react';
-import { STUDENT_PROFILE } from '../../data/mockData';
+import { Sparkles } from 'lucide-react';
 
-interface HeroBannerProps {
-  onExploreFeatures: () => void;
+function getTimeGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
 }
 
-export const HeroBanner: React.FC<HeroBannerProps> = ({ onExploreFeatures }) => {
+export const HeroBanner: React.FC = () => {
+  const greeting = getTimeGreeting();
+
   return (
     <section
-      aria-label="Welcome banner"
-      className="relative overflow-hidden rounded-2xl border border-[#8eb839]/25 bg-gradient-to-br from-[#eef4e4] via-[#e6efd7] to-[#dce8c7] p-6 shadow-sm dark:border-[#a9d155]/15 dark:from-[#151c13] dark:via-[#1a2417] dark:to-[#222e1c] sm:p-7"
+      aria-label="Welcome section"
+      className="relative overflow-hidden rounded-2xl border border-[#8eb839]/25 bg-gradient-to-br from-[#eef4e4] via-[#e7f0d9] to-[#dce8c7] p-6 shadow-xs dark:border-[#a9d155]/15 dark:from-[#131912] dark:via-[#182115] dark:to-[#1f2b1a] sm:p-7"
     >
       {/* Subtle atmospheric sage/lime glows */}
       <div
-        className="pointer-events-none absolute -top-20 right-16 h-64 w-64 rounded-full bg-[#a9d155]/25 blur-3xl dark:bg-[#a9d155]/12"
+        className="pointer-events-none absolute -top-24 right-14 h-64 w-64 rounded-full bg-[#a9d155]/25 blur-3xl dark:bg-[#a9d155]/12"
         aria-hidden="true"
       />
       <div
@@ -24,180 +28,132 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({ onExploreFeatures }) => 
 
       <div className="relative z-10 flex flex-col justify-between gap-6 md:flex-row md:items-center">
         {/* Left copy */}
-        <div className="max-w-xl space-y-3.5">
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-[#6e9428]/25 bg-white/70 px-3 py-1 text-[11.5px] font-semibold text-[#476418] backdrop-blur-xs dark:border-[#a9d155]/20 dark:bg-[#232f1c]/80 dark:text-[#bae068]">
+        <div className="max-w-xl space-y-2.5">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-[#6e9428]/25 bg-white/75 px-3 py-1 text-[11.5px] font-semibold text-[#476418] backdrop-blur-xs dark:border-[#a9d155]/20 dark:bg-[#212d1a]/85 dark:text-[#bae068]">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>{STUDENT_PROFILE.semester} · AI Study Workspace</span>
+            <span>{greeting} · Ready to study</span>
           </div>
 
-          <h1 className="font-display text-2xl font-bold tracking-tight text-[#141911] dark:text-[#f5f8f2] sm:text-[28px] sm:leading-tight">
-            Welcome back, {STUDENT_PROFILE.firstName}!{' '}
-            <span className="inline-block origin-bottom-right" role="img" aria-label="wave">
-              👋
-            </span>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[#141911] dark:text-[#f5f8f2] sm:text-[30px] sm:leading-tight">
+            Your Personal AI Study Space
           </h1>
 
-          <p className="text-[14px] leading-relaxed text-[#4b5647] dark:text-[#b4c0b0] sm:text-[15px]">
-            Keep learning, stay consistent and achieve your goals.
+          <p className="text-[14px] leading-relaxed text-[#4b5647] dark:text-[#b4c0b0] sm:text-[15.5px]">
+            Learn smarter, understand better and stay on track with AI.
           </p>
-
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={onExploreFeatures}
-              className="group inline-flex items-center gap-2 rounded-xl bg-[#8eb839] px-5 py-2.5 text-[13.5px] font-semibold text-[#0f1608] shadow-sm shadow-[#8eb839]/25 transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#9ec947] hover:shadow-md hover:shadow-[#a9d155]/30 active:translate-y-0 dark:bg-[#b5d95b] dark:hover:bg-[#c3e46d]"
-            >
-              <span>Explore Features</span>
-              <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
-            </button>
-          </div>
         </div>
 
-        {/* Right educational illustration */}
+        {/* Right AI-powered learning visual illustration */}
         <div className="relative flex shrink-0 items-center justify-center md:justify-end">
-          <div className="relative w-full max-w-[290px] sm:max-w-[320px]">
+          <div className="w-full max-w-[270px] sm:max-w-[300px]">
             <svg
-              viewBox="0 0 340 190"
+              viewBox="0 0 320 165"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
-              className="h-auto w-full drop-shadow-sm"
+              className="h-auto w-full"
               role="img"
-              aria-label="Student learning with AI assistant illustration"
+              aria-label="AI-powered learning workspace illustration"
             >
-              {/* Subtle curved backdrop ribbon */}
+              {/* Soft connecting neural arc */}
               <path
-                d="M24 156C68 122 118 144 176 112C232 81 278 96 322 64"
-                stroke="url(#ribbonGrad)"
-                strokeWidth="22"
+                d="M28 128C74 96 118 118 168 88C218 58 262 72 296 42"
+                stroke="url(#studyArc)"
+                strokeWidth="18"
                 strokeLinecap="round"
-                opacity="0.22"
+                opacity="0.2"
               />
 
-              {/* Floating Code Card */}
-              <g transform="translate(18, 28)">
+              {/* Floating HTML Notes Card */}
+              <g transform="translate(18, 22)">
                 <rect
-                  width="64"
-                  height="44"
-                  rx="10"
-                  className="fill-white/85 stroke-[#7aa030]/30 dark:fill-[#1d251b] dark:stroke-[#a9d155]/25"
+                  width="74"
+                  height="52"
+                  rx="11"
+                  className="fill-white/90 stroke-[#f59e0b]/40 dark:fill-[#1d231a] dark:stroke-[#fbbf24]/30"
                   strokeWidth="1.2"
                 />
-                <text
-                  x="16"
-                  y="27"
-                  className="fill-[#597d1d] dark:fill-[#b5d95b]"
-                  fontSize="15"
-                  fontWeight="700"
-                  fontFamily="monospace"
-                >
-                  &lt;/&gt;
-                </text>
+                <rect x="12" y="13" width="32" height="5" rx="2.5" className="fill-[#f59e0b]/80" />
+                <rect x="12" y="24" width="50" height="4" rx="2" className="fill-[#8fa088]/40" />
+                <rect x="12" y="34" width="38" height="4" rx="2" className="fill-[#8fa088]/30" />
               </g>
 
-              {/* Floating Formula / Notes Card */}
-              <g transform="translate(216, 18)">
+              {/* Floating Attendance / Progress Pill */}
+              <g transform="translate(216, 16)">
                 <rect
                   width="86"
-                  height="48"
-                  rx="10"
-                  className="fill-white/85 stroke-[#7aa030]/30 dark:fill-[#1d251b] dark:stroke-[#a9d155]/25"
+                  height="42"
+                  rx="11"
+                  className="fill-white/90 stroke-[#06b6d4]/40 dark:fill-[#1a2224] dark:stroke-[#22d3ee]/30"
                   strokeWidth="1.2"
                 />
-                <rect x="12" y="13" width="38" height="5" rx="2.5" className="fill-[#8eb839]/70" />
-                <rect x="12" y="24" width="60" height="4" rx="2" className="fill-[#8fa088]/40" />
-                <rect x="12" y="33" width="46" height="4" rx="2" className="fill-[#8fa088]/30" />
+                <circle cx="20" cy="21" r="8" className="fill-[#06b6d4]/20" />
+                <path
+                  d="M16.5 21L19 23.5L23.5 18.5"
+                  stroke="#22d3ee"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <rect x="35" y="14" width="38" height="5" rx="2.5" className="fill-[#22d3ee]/70" />
+                <rect x="35" y="24" width="28" height="4" rx="2" className="fill-[#8fa088]/40" />
               </g>
 
-              {/* Stylized Laptop & Desk */}
-              <rect
-                x="78"
-                y="146"
-                width="184"
-                height="12"
-                rx="6"
-                className="fill-[#7c9b49]/35 dark:fill-[#2d3b25]"
-              />
-              {/* Laptop screen */}
-              <rect
-                x="96"
-                y="92"
-                width="92"
-                height="56"
-                rx="8"
-                className="fill-[#232b21] stroke-[#a9d155]/40 dark:fill-[#111610]"
-                strokeWidth="1.5"
-              />
-              <rect x="105" y="102" width="44" height="5" rx="2.5" className="fill-[#b5d95b]" />
-              <rect x="105" y="113" width="68" height="4" rx="2" className="fill-[#5e6e58]" />
-              <rect x="105" y="122" width="52" height="4" rx="2" className="fill-[#4e5c49]" />
-              <circle cx="170" cy="133" r="6" className="fill-[#a9d155]/25" />
-              <path
-                d="M167.5 133L169.5 135L173 131"
-                stroke="#b5d95b"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-
-              {/* Friendly AI Study Bot */}
-              <g transform="translate(202, 74)">
+              {/* Central AI Companion */}
+              <g transform="translate(114, 42)">
+                {/* Outer halo */}
+                <circle cx="46" cy="48" r="42" className="fill-[#a9d155]/10 dark:fill-[#a9d155]/8" />
                 {/* Antenna */}
                 <line
-                  x1="34"
-                  y1="0"
-                  x2="34"
-                  y2="12"
+                  x1="46"
+                  y1="4"
+                  x2="46"
+                  y2="16"
                   stroke="#a9d155"
                   strokeWidth="2.5"
                   strokeLinecap="round"
                 />
-                <circle cx="34" cy="0" r="4" fill="#bae068" />
+                <circle cx="46" cy="4" r="4" fill="#bae068" />
                 {/* Head */}
                 <rect
-                  x="8"
-                  y="11"
-                  width="52"
-                  height="40"
-                  rx="14"
-                  className="fill-[#263222] stroke-[#a9d155]/45 dark:fill-[#222d1e]"
+                  x="16"
+                  y="15"
+                  width="60"
+                  height="44"
+                  rx="16"
+                  className="fill-[#263222] stroke-[#a9d155]/50 dark:fill-[#212b1d]"
                   strokeWidth="1.5"
                 />
                 {/* Visor */}
-                <rect x="15" y="20" width="38" height="20" rx="8" fill="#0f140d" />
+                <rect x="24" y="25" width="44" height="22" rx="9" fill="#0f140d" />
                 {/* Eyes */}
-                <circle cx="26" cy="30" r="3.5" fill="#bae068" />
-                <circle cx="42" cy="30" r="3.5" fill="#bae068" />
+                <circle cx="37" cy="36" r="3.8" fill="#c084fc" />
+                <circle cx="55" cy="36" r="3.8" fill="#c084fc" />
                 {/* Body */}
                 <rect
-                  x="14"
-                  y="54"
-                  width="40"
-                  height="22"
-                  rx="9"
-                  className="fill-[#32422b] stroke-[#a9d155]/30"
+                  x="23"
+                  y="63"
+                  width="46"
+                  height="26"
+                  rx="11"
+                  className="fill-[#304029] stroke-[#a9d155]/30"
                   strokeWidth="1.2"
                 />
-                <circle cx="34" cy="65" r="4" fill="#a9d155" opacity="0.85" />
+                <rect x="35" y="73" width="22" height="5" rx="2.5" fill="#a9d155" opacity="0.85" />
               </g>
 
-              {/* Ambient sparkle dots */}
-              <circle cx="152" cy="46" r="3" fill="#bae068" opacity="0.7" />
-              <circle cx="312" cy="126" r="2.5" fill="#bae068" opacity="0.5" />
-              <circle cx="52" cy="112" r="2.5" fill="#8eb839" opacity="0.6" />
+              {/* Sparkles */}
+              <circle cx="88" cy="110" r="3" fill="#c084fc" opacity="0.7" />
+              <circle cx="238" cy="108" r="3" fill="#bae068" opacity="0.75" />
+              <circle cx="288" cy="86" r="2.5" fill="#22d3ee" opacity="0.65" />
 
               <defs>
-                <linearGradient id="ribbonGrad" x1="24" y1="156" x2="322" y2="64" gradientUnits="userSpaceOnUse">
-                  <stop stopColor="#8eb839" />
-                  <stop offset="1" stopColor="#d2ec8a" />
+                <linearGradient id="studyArc" x1="28" y1="128" x2="296" y2="42" gradientUnits="userSpaceOnUse">
+                  <stop stopColor="#a9d155" />
+                  <stop offset="0.5" stopColor="#a855f7" />
+                  <stop offset="1" stopColor="#22d3ee" />
                 </linearGradient>
               </defs>
             </svg>
-
-            <div className="mt-1 flex items-center justify-end">
-              <span className="text-[11px] font-medium tracking-wider text-[#556945] uppercase dark:text-[#9cb18c]">
-                Dream Big · Learn Smart
-              </span>
-            </div>
           </div>
         </div>
       </div>
