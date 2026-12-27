@@ -26,6 +26,12 @@ export const NAV_ITEMS: NavItem[] = [
     iconName: 'FileCode2',
   },
   {
+    id: 'my-notes',
+    label: 'My Notes',
+    path: '/my-notes',
+    iconName: 'BookOpen',
+  },
+  {
     id: 'attendance',
     label: 'Attendance Tracker',
     path: '/attendance',

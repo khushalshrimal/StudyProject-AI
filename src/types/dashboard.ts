@@ -2,6 +2,7 @@ export type RouteId =
   | 'dashboard'
   | 'ai-teacher'
   | 'html-notes'
+  | 'my-notes'
   | 'attendance'
   | 'progress'
   | 'settings';
@@ -16,6 +17,7 @@ export interface NavItem {
     | 'LayoutDashboard'
     | 'Bot'
     | 'FileCode2'
+    | 'BookOpen'
     | 'CalendarClock'
     | 'Settings';
 }

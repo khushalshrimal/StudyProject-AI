@@ -9,6 +9,7 @@ import { RecentActivity } from './components/dashboard/RecentActivity';
 import { PlaceholderView } from './components/PlaceholderView';
 import { SettingsPage } from './pages/SettingsPage';
 import { HtmlNotesGeneratorPage } from './pages/HtmlNotesGeneratorPage';
+import { MyNotesPage } from './pages/MyNotesPage';
 import { NotesReader } from './components/notes/NotesReader';
 import { HERO_FEATURES } from './data/mockData';
 import { useTheme } from './hooks/useTheme';
@@ -25,6 +26,7 @@ const ROUTE_PATHS: Record<RouteId, string> = {
   dashboard: '/',
   'ai-teacher': '/ai-teacher',
   'html-notes': '/html-notes',
+  'my-notes': '/my-notes',
   attendance: '/attendance',
   progress: '/progress',
   settings: '/settings',
@@ -147,7 +149,7 @@ export function App() {
     return (
       <NotesReader
         note={openedNote}
-        onBack={() => handleNavigate('html-notes')}
+        onBack={() => handleNavigate('my-notes')}
         onUpdateProgress={(patch) => {
           api.updateNote(openedNote.id, patch).then(() => refreshWorkspaceData());
         }}
@@ -212,6 +214,12 @@ export function App() {
           ) : activeRoute === 'html-notes' ? (
             <HtmlNotesGeneratorPage
               aiConfig={aiConfig}
+              onNavigate={handleNavigate}
+              onOpenNote={handleOpenNote}
+              onNotesChanged={refreshWorkspaceData}
+            />
+          ) : activeRoute === 'my-notes' ? (
+            <MyNotesPage
               onNavigate={handleNavigate}
               onOpenNote={handleOpenNote}
               onNotesChanged={refreshWorkspaceData}

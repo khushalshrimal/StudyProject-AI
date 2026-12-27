@@ -3,11 +3,12 @@ import {
   ArrowLeft,
   Bookmark,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Menu,
   Minus,
   Plus,
-  Printer,
   X,
 } from 'lucide-react';
 import type { ContentBlock, NotesDocument } from '../../../server/engine/schema';
@@ -61,8 +62,11 @@ export const NotesReader: React.FC<NotesReaderProps> = ({
   );
   const [mobileTocOpen, setMobileTocOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [selectedText, setSelectedText] = useState<string>('');
+  const [selectionCopied, setSelectionCopied] = useState(false);
   const mainRef = useRef<HTMLDivElement>(null);
   const lastSavedPctRef = useRef<number>(note.reading_progress || 0);
+  const restoredScrollRef = useRef<boolean>(false);
 
   // Group topics by groupLabel for sidebar TOC
   const groupedToc = useMemo(() => {
@@ -82,6 +86,76 @@ export const NotesReader: React.FC<NotesReaderProps> = ({
     return groups;
   }, [doc.topics]);
 
+  // Ordered sections for Previous / Next navigation
+  const allSections = useMemo(() => {
+    const list: { id: string; title: string }[] = doc.topics.map((t) => ({
+      id: t.id,
+      title: t.title,
+    }));
+    if (doc.comparisonTables.length > 0) {
+      list.push({ id: 'sp-comparisons', title: 'Comparison Tables' });
+    }
+    if (doc.commonMistakes.length > 0) {
+      list.push({ id: 'sp-mistakes', title: 'Common Mistakes' });
+    }
+    list.push({ id: 'sp-examq', title: 'Exam Questions' });
+    list.push({ id: 'sp-revision', title: 'One-Day Revision Sheet' });
+    return list;
+  }, [doc]);
+
+  const currentSectionIndex = Math.max(
+    0,
+    allSections.findIndex((s) => s.id === activeId),
+  );
+  const prevSection =
+    currentSectionIndex > 0 ? allSections[currentSectionIndex - 1] : null;
+  const nextSection =
+    currentSectionIndex < allSections.length - 1
+      ? allSections[currentSectionIndex + 1]
+      : null;
+
+  const jumpToSection = (id: string) => {
+    setCollapsedIds((prev) => ({ ...prev, [id]: false }));
+    const el = document.getElementById(id);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setActiveId(id);
+    }
+  };
+
+  // Restore last reading position on initial open
+  useEffect(() => {
+    if (restoredScrollRef.current) return;
+    restoredScrollRef.current = true;
+    const savedPct = note.reading_progress || 0;
+    if (savedPct > 0 && savedPct < 100) {
+      window.requestAnimationFrame(() => {
+        const el = document.documentElement;
+        const maxScroll = el.scrollHeight - el.clientHeight;
+        if (maxScroll > 0) {
+          window.scrollTo({
+            top: Math.round((savedPct / 100) * maxScroll),
+            behavior: 'smooth',
+          });
+        }
+      });
+    }
+  }, [note.id, note.reading_progress]);
+
+  // Track selected text for "Copy Selected Text"
+  useEffect(() => {
+    const handleSelectionChange = () => {
+      const sel = window.getSelection()?.toString().trim() || '';
+      setSelectedText(sel);
+    };
+    document.addEventListener('mouseup', handleSelectionChange);
+    document.addEventListener('keyup', handleSelectionChange);
+    return () => {
+      document.removeEventListener('mouseup', handleSelectionChange);
+      document.removeEventListener('keyup', handleSelectionChange);
+    };
+  }, []);
+
   // Scroll-spy & reading progress
   useEffect(() => {
     const handleScroll = () => {
@@ -90,7 +164,7 @@ export const NotesReader: React.FC<NotesReaderProps> = ({
       const pct = denom > 0 ? Math.min(100, Math.round((el.scrollTop / denom) * 100)) : 0;
       setProgressPct(pct);
 
-      if (Math.abs(pct - lastSavedPctRef.current) >= 10) {
+      if (Math.abs(pct - lastSavedPctRef.current) >= 5) {
         lastSavedPctRef.current = pct;
         onUpdateProgress({ reading_progress: pct });
       }
@@ -496,14 +570,6 @@ export const NotesReader: React.FC<NotesReaderProps> = ({
               >
                 <Plus className="h-3.5 w-3.5" /> A
               </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="sp-ctrl-btn"
-                title="Print / Save as PDF"
-              >
-                <Printer className="h-3.5 w-3.5" /> PDF
-              </button>
             </div>
 
             <button
@@ -769,11 +835,57 @@ export const NotesReader: React.FC<NotesReaderProps> = ({
             </div>
           </section>
 
+          {/* Previous / Next Section Navigation */}
+          <div className="sp-prev-next">
+            {prevSection ? (
+              <button
+                type="button"
+                onClick={() => jumpToSection(prevSection.id)}
+                className="sp-nav-card"
+              >
+                <span className="sp-nav-dir">
+                  <ChevronLeft className="h-3.5 w-3.5" /> Previous Section
+                </span>
+                <span className="sp-nav-title">{prevSection.title}</span>
+              </button>
+            ) : (
+              <div />
+            )}
+            {nextSection && (
+              <button
+                type="button"
+                onClick={() => jumpToSection(nextSection.id)}
+                className="sp-nav-card sp-nav-next"
+              >
+                <span className="sp-nav-dir">
+                  Next Section <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+                <span className="sp-nav-title">{nextSection.title}</span>
+              </button>
+            )}
+          </div>
+
           <footer className="sp-notesfoot">
-            Studyproject AI Notes Engine · Print via Ctrl/Cmd + P for a PDF booklet version.
+            Studyproject AI · Interactive Study Notebook · Progress automatically saved
           </footer>
         </main>
       </div>
+
+      {/* Floating Copy Selected Text Pill */}
+      {selectedText.length > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            navigator.clipboard.writeText(selectedText);
+            setSelectionCopied(true);
+            setTimeout(() => setSelectionCopied(false), 1600);
+          }}
+          className="sp-copy-sel-btn"
+        >
+          <Copy className="h-3.5 w-3.5" />
+          <span>{selectionCopied ? 'Copied!' : 'Copy Selected Text'}</span>
+        </button>
+      )}
     </div>
   );
 };
@@ -882,7 +994,7 @@ const READER_STYLES = `
 .sp-nav li.sp-group-label { padding: .85rem 1.1rem .25rem; font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; color: var(--gold); opacity: .9; }
 
 .sp-controls { padding: .8rem 1.1rem 0; border-top: 1px solid rgba(243,239,224,.18); display: flex; flex-direction: column; gap: .5rem; }
-.sp-ctrl-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; }
+.sp-ctrl-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: .4rem; }
 .sp-ctrl-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: .25rem;
   padding: .38rem; border-radius: 7px; border: 1px solid rgba(243,239,224,.3);
@@ -970,6 +1082,27 @@ const READER_STYLES = `
 
 .sp-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 55; }
 
+.sp-prev-next {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--line);
+}
+.sp-nav-card {
+  display: flex; flex-direction: column; gap: .25rem; text-align: left;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: .85rem 1rem; cursor: pointer; transition: border-color .15s, transform .15s;
+}
+.sp-nav-card:hover { border-color: var(--gold); transform: translateY(-1px); }
+.sp-nav-next { text-align: right; align-items: flex-end; }
+.sp-nav-dir { display: inline-flex; align-items: center; gap: .2rem; font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--gold); font-weight: 700; }
+.sp-nav-title { font-family: var(--serif); font-size: .95rem; color: var(--ink); font-weight: 600; }
+
+.sp-copy-sel-btn {
+  position: fixed; bottom: 1.4rem; right: 1.4rem; z-index: 80;
+  display: inline-flex; align-items: center; gap: .4rem;
+  background: var(--board); color: var(--chalk); border: 1px solid var(--gold);
+  border-radius: 999px; padding: .5rem .95rem; font-size: .82rem; font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0,0,0,.22); cursor: pointer;
+}
+
 @media (max-width: 920px) {
   .sp-topbar { display: flex; }
   .sp-wrap { flex-direction: column; }
@@ -980,10 +1113,6 @@ const READER_STYLES = `
   .sp-sidebar.open { transform: translateX(0); }
   .sp-mobile-close { display: inline-flex; }
   .sp-main { padding: 1.4rem 1.1rem 4rem; max-width: 100%; }
-  .sp-adv-lim { grid-template-columns: 1fr; }
-}
-@media print {
-  .no-print, .sp-progress { display: none !important; }
-  .sp-main { padding: 0; max-width: 100%; }
+  .sp-adv-lim, .sp-prev-next { grid-template-columns: 1fr; }
 }
 `;

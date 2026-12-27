@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  BookOpen,
   Bot,
   CalendarClock,
   FileCode2,
@@ -23,6 +24,7 @@ const ICON_MAP: Record<NavItem['iconName'], React.ComponentType<{ className?: st
   LayoutDashboard,
   Bot,
   FileCode2,
+  BookOpen,
   CalendarClock,
   Settings,
 };

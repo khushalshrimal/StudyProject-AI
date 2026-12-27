@@ -201,6 +201,15 @@ export const HtmlNotesGeneratorPage: React.FC<HtmlNotesGeneratorPageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onNavigate('my-notes')}
+            className="inline-flex items-center gap-2 rounded-xl border border-black/10 bg-[#fafbf8] px-3.5 py-2 text-[12.5px] font-semibold text-[#141714] transition-colors hover:bg-[#eff2ea] dark:border-white/10 dark:bg-[#1a1f1b] dark:text-[#f2f5f0]"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-[#7ea632]" />
+            <span>My Notes ({notes.length})</span>
+          </button>
+
           {aiConfig?.configured ? (
             <button
               type="button"
