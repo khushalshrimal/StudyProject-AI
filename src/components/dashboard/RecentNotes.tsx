@@ -1,15 +1,18 @@
 import React from 'react';
 import { FileCode2, Plus } from 'lucide-react';
-import type { GeneratedNoteItem, RouteId } from '../../types/dashboard';
+import type { SavedNoteSummary } from '../../services/api';
+import type { RouteId } from '../../types/dashboard';
 
 interface RecentNotesProps {
-  notes: GeneratedNoteItem[];
+  notes: SavedNoteSummary[];
   onCreateNotes: (route: RouteId) => void;
+  onOpenNote: (id: string) => void;
 }
 
 export const RecentNotes: React.FC<RecentNotesProps> = ({
   notes,
   onCreateNotes,
+  onOpenNote,
 }) => {
   return (
     <div className="flex h-full flex-col rounded-2xl border border-black/8 bg-white p-5 shadow-xs dark:border-white/[0.07] dark:bg-[#151916]">
@@ -48,23 +51,25 @@ export const RecentNotes: React.FC<RecentNotesProps> = ({
         </div>
       ) : (
         <div className="flex-1 space-y-2.5">
-          {notes.map((note) => (
-            <div
+          {notes.slice(0, 4).map((note) => (
+            <button
               key={note.id}
-              className="flex items-center justify-between gap-3 rounded-xl border border-black/6 bg-[#f9faf7] p-3 dark:border-white/[0.05] dark:bg-[#1a1f1b]"
+              type="button"
+              onClick={() => onOpenNote(note.id)}
+              className="flex w-full items-center justify-between gap-3 rounded-xl border border-black/6 bg-[#f9faf7] p-3 text-left transition-colors hover:border-[#8eb839]/35 hover:bg-[#f1f6e8] dark:border-white/[0.05] dark:bg-[#1a1f1b] dark:hover:border-[#a9d155]/25"
             >
               <div className="min-w-0">
                 <div className="truncate text-[13px] font-semibold text-[#141714] dark:text-[#eef2ec]">
                   {note.title}
                 </div>
                 <div className="truncate text-[11.5px] text-[#6e776c] dark:text-[#869084]">
-                  {note.topic}
+                  {note.subject}
                 </div>
               </div>
-              <span className="shrink-0 text-[11px] text-[#818a7f] dark:text-[#768074]">
-                {note.updatedAt}
+              <span className="shrink-0 text-[11px] font-medium text-[#818a7f] dark:text-[#768074]">
+                {note.is_completed ? 'Done' : `${note.reading_progress}%`}
               </span>
-            </div>
+            </button>
           ))}
         </div>
       )}

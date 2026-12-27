@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopNav } from './components/layout/TopNav';
 import { HeroBanner } from './components/dashboard/HeroBanner';
@@ -7,12 +7,18 @@ import { QuickAccess } from './components/dashboard/QuickAccess';
 import { RecentNotes } from './components/dashboard/RecentNotes';
 import { RecentActivity } from './components/dashboard/RecentActivity';
 import { PlaceholderView } from './components/PlaceholderView';
-import {
-  HERO_FEATURES,
-  RECENT_ACTIVITY,
-  RECENT_NOTES,
-} from './data/mockData';
+import { SettingsPage } from './pages/SettingsPage';
+import { HtmlNotesGeneratorPage } from './pages/HtmlNotesGeneratorPage';
+import { NotesReader } from './components/notes/NotesReader';
+import { HERO_FEATURES } from './data/mockData';
 import { useTheme } from './hooks/useTheme';
+import {
+  api,
+  type ActivityLogRow,
+  type SafeAIConfig,
+  type SavedNoteFull,
+  type SavedNoteSummary,
+} from './services/api';
 import type { RouteId } from './types/dashboard';
 
 const ROUTE_PATHS: Record<RouteId, string> = {
@@ -24,32 +30,102 @@ const ROUTE_PATHS: Record<RouteId, string> = {
   settings: '/settings',
 };
 
-function resolveRouteFromPath(pathname: string): RouteId {
+function parseLocation(pathname: string): {
+  route: RouteId;
+  noteId: string | null;
+} {
+  if (pathname.startsWith('/notes/')) {
+    const noteId = pathname.slice('/notes/'.length).trim();
+    if (noteId) return { route: 'html-notes', noteId };
+  }
   const entry = (Object.entries(ROUTE_PATHS) as [RouteId, string][]).find(
     ([, path]) => path === pathname,
   );
-  return entry ? entry[0] : 'dashboard';
+  return { route: entry ? entry[0] : 'dashboard', noteId: null };
 }
 
 export function App() {
   const { theme, toggleTheme } = useTheme();
-  const [activeRoute, setActiveRoute] = useState<RouteId>(() =>
-    resolveRouteFromPath(window.location.pathname),
+  const initialLoc = parseLocation(window.location.pathname);
+
+  const [activeRoute, setActiveRoute] = useState<RouteId>(initialLoc.route);
+  const [activeNoteId, setActiveNoteId] = useState<string | null>(
+    initialLoc.noteId,
   );
+  const [openedNote, setOpenedNote] = useState<SavedNoteFull | null>(null);
+
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
+  const [aiConfig, setAiConfig] = useState<SafeAIConfig | null>(null);
+  const [savedNotes, setSavedNotes] = useState<SavedNoteSummary[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLogRow[]>([]);
+
+  const refreshWorkspaceData = useCallback(async () => {
+    try {
+      const [cfg, notesRes, actRes] = await Promise.all([
+        api.getAIConfig(),
+        api.listNotes(),
+        api.getActivity(),
+      ]);
+      setAiConfig(cfg);
+      setSavedNotes(notesRes.notes);
+      setActivityLogs(actRes.activity);
+    } catch {
+      // Backend might still be starting during initial load
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshWorkspaceData();
+  }, [refreshWorkspaceData]);
+
+  useEffect(() => {
+    if (!activeNoteId) {
+      setOpenedNote(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getNote(activeNoteId)
+      .then((full) => {
+        if (!cancelled) setOpenedNote(full);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setActiveNoteId(null);
+          setOpenedNote(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeNoteId]);
+
   useEffect(() => {
     const handlePopState = () => {
-      setActiveRoute(resolveRouteFromPath(window.location.pathname));
+      const parsed = parseLocation(window.location.pathname);
+      setActiveRoute(parsed.route);
+      setActiveNoteId(parsed.noteId);
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
   const handleNavigate = (route: RouteId) => {
+    setActiveNoteId(null);
+    setOpenedNote(null);
     setActiveRoute(route);
     const targetPath = ROUTE_PATHS[route];
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+  };
+
+  const handleOpenNote = (noteId: string) => {
+    setActiveRoute('html-notes');
+    setActiveNoteId(noteId);
+    const targetPath = `/notes/${noteId}`;
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
     }
@@ -65,6 +141,19 @@ export function App() {
         f.tag.toLowerCase().includes(q),
     );
   }, [searchQuery]);
+
+  // Dedicated full-screen Reference HTML Reader when a note is open
+  if (activeNoteId && openedNote) {
+    return (
+      <NotesReader
+        note={openedNote}
+        onBack={() => handleNavigate('html-notes')}
+        onUpdateProgress={(patch) => {
+          api.updateNote(openedNote.id, patch).then(() => refreshWorkspaceData());
+        }}
+      />
+    );
+  }
 
   return (
     <div className="flex min-h-screen bg-[#f6f7f4] text-[#141714] dark:bg-[#0c0e0d] dark:text-[#f2f5f0]">
@@ -104,15 +193,29 @@ export function App() {
                 </div>
                 <div className="lg:col-span-4">
                   <RecentNotes
-                    notes={RECENT_NOTES}
+                    notes={savedNotes}
                     onCreateNotes={handleNavigate}
+                    onOpenNote={handleOpenNote}
                   />
                 </div>
                 <div className="lg:col-span-4">
-                  <RecentActivity items={RECENT_ACTIVITY} />
+                  <RecentActivity items={activityLogs} />
                 </div>
               </section>
             </>
+          ) : activeRoute === 'settings' ? (
+            <SettingsPage
+              onConfigUpdated={(cfg) => {
+                setAiConfig(cfg);
+              }}
+            />
+          ) : activeRoute === 'html-notes' ? (
+            <HtmlNotesGeneratorPage
+              aiConfig={aiConfig}
+              onNavigate={handleNavigate}
+              onOpenNote={handleOpenNote}
+              onNotesChanged={refreshWorkspaceData}
+            />
           ) : (
             <PlaceholderView
               route={activeRoute}

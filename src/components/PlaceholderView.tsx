@@ -4,8 +4,6 @@ import {
   BarChart3,
   Bot,
   CalendarClock,
-  FileCode2,
-  Settings,
 } from 'lucide-react';
 import type { RouteId } from '../types/dashboard';
 
@@ -14,14 +12,16 @@ interface PlaceholderViewProps {
   onBackToDashboard: () => void;
 }
 
-const ROUTE_META: Record<
-  Exclude<RouteId, 'dashboard'>,
-  {
-    title: string;
-    description: string;
-    Icon: React.ComponentType<{ className?: string }>;
-    badgeClass: string;
-  }
+const ROUTE_META: Partial<
+  Record<
+    RouteId,
+    {
+      title: string;
+      description: string;
+      Icon: React.ComponentType<{ className?: string }>;
+      badgeClass: string;
+    }
+  >
 > = {
   'ai-teacher': {
     title: 'AI Teacher',
@@ -30,14 +30,6 @@ const ROUTE_META: Record<
     Icon: Bot,
     badgeClass:
       'bg-[#8b5cf6]/15 text-[#6d28d9] dark:bg-[#a78bfa]/15 dark:text-[#c4b5fd]',
-  },
-  'html-notes': {
-    title: 'HTML Notes Generator',
-    description:
-      'Transform any topic, chapter, or uploaded study material into structured interactive HTML notes. This module is scheduled for the next phase.',
-    Icon: FileCode2,
-    badgeClass:
-      'bg-[#f59e0b]/15 text-[#b45309] dark:bg-[#fbbf24]/15 dark:text-[#fcd34d]',
   },
   attendance: {
     title: 'Attendance Tracker',
@@ -55,22 +47,14 @@ const ROUTE_META: Record<
     badgeClass:
       'bg-[#84cc16]/15 text-[#4d7c0f] dark:bg-[#a9d155]/15 dark:text-[#bae068]',
   },
-  settings: {
-    title: 'Settings',
-    description:
-      'Configure your workspace preferences, appearance, and notification settings.',
-    Icon: Settings,
-    badgeClass:
-      'bg-black/8 text-[#3f473e] dark:bg-white/10 dark:text-[#d0d8ce]',
-  },
 };
 
 export const PlaceholderView: React.FC<PlaceholderViewProps> = ({
   route,
   onBackToDashboard,
 }) => {
-  if (route === 'dashboard') return null;
   const meta = ROUTE_META[route];
+  if (!meta) return null;
   const { Icon } = meta;
 
   return (

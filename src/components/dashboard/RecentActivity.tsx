@@ -1,13 +1,13 @@
 import React from 'react';
 import { Bot, CalendarClock, FileCode2, History } from 'lucide-react';
-import type { ActivityEntry } from '../../types/dashboard';
+import type { ActivityLogRow } from '../../services/api';
 
 interface RecentActivityProps {
-  items: ActivityEntry[];
+  items: ActivityLogRow[];
 }
 
 const ACTIVITY_ICON_MAP: Record<
-  ActivityEntry['category'],
+  ActivityLogRow['category'],
   { Icon: React.ComponentType<{ className?: string }>; badgeClass: string }
 > = {
   notes: {
@@ -53,8 +53,9 @@ export const RecentActivity: React.FC<RecentActivityProps> = ({ items }) => {
         </div>
       ) : (
         <div className="flex-1 space-y-2.5">
-          {items.map((item) => {
-            const { Icon, badgeClass } = ACTIVITY_ICON_MAP[item.category];
+          {items.slice(0, 4).map((item) => {
+            const { Icon, badgeClass } =
+              ACTIVITY_ICON_MAP[item.category] || ACTIVITY_ICON_MAP.notes;
             return (
               <div
                 key={item.id}
@@ -72,7 +73,7 @@ export const RecentActivity: React.FC<RecentActivityProps> = ({ items }) => {
                 </div>
 
                 <span className="mt-0.5 shrink-0 text-[11px] font-medium text-[#818a7f] dark:text-[#768074]">
-                  {item.timestamp}
+                  {new Date(item.created_at).toLocaleDateString()}
                 </span>
               </div>
             );
