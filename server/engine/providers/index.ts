@@ -18,7 +18,7 @@ export const PROVIDER_DEFAULTS: Record<
 > = {
   gemini: {
     name: 'Google Gemini',
-    defaultModel: 'gemini-2.5-flash',
+    defaultModel: 'gemini-3.8-flash',
     defaultBaseUrl: null,
   },
   claude: {

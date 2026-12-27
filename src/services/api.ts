@@ -48,12 +48,17 @@ export interface ActivityLogRow {
   created_at: string;
 }
 
+export interface ModelPreset {
+  id: string;
+  label: string;
+}
+
 export interface ProviderMeta {
   id: AIProviderId;
   name: string;
   shortName: string;
   defaultModel: string;
-  suggestedModels: string[];
+  suggestedModels: ModelPreset[];
   requiresBaseUrl: boolean;
   defaultBaseUrl: string;
   keyPlaceholder: string;
@@ -66,8 +71,12 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     id: 'gemini',
     name: 'Google Gemini',
     shortName: 'Gemini',
-    defaultModel: 'gemini-2.5-flash',
-    suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+    defaultModel: 'gemini-3.8-flash',
+    suggestedModels: [
+      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+      { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite' },
+    ],
     requiresBaseUrl: false,
     defaultBaseUrl: '',
     keyPlaceholder: 'AIzaSy...',
@@ -81,9 +90,9 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     shortName: 'Claude',
     defaultModel: 'claude-sonnet-4-20250514',
     suggestedModels: [
-      'claude-sonnet-4-20250514',
-      'claude-3-7-sonnet-20250219',
-      'claude-3-5-haiku-20241022',
+      { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
+      { id: 'claude-3-7-sonnet-20250219', label: 'Claude 3.7 Sonnet' },
+      { id: 'claude-3-5-haiku-20241022', label: 'Claude 3.5 Haiku' },
     ],
     requiresBaseUrl: false,
     defaultBaseUrl: '',
@@ -98,9 +107,9 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     shortName: 'NVIDIA',
     defaultModel: 'meta/llama-3.3-70b-instruct',
     suggestedModels: [
-      'meta/llama-3.3-70b-instruct',
-      'deepseek-ai/deepseek-r1',
-      'qwen/qwen2.5-72b-instruct',
+      { id: 'meta/llama-3.3-70b-instruct', label: 'Llama 3.3 70B Instruct' },
+      { id: 'deepseek-ai/deepseek-r1', label: 'DeepSeek R1' },
+      { id: 'qwen/qwen2.5-72b-instruct', label: 'Qwen 2.5 72B Instruct' },
     ],
     requiresBaseUrl: true,
     defaultBaseUrl: 'https://integrate.api.nvidia.com/v1',
@@ -114,7 +123,11 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     name: 'OpenAI',
     shortName: 'OpenAI',
     defaultModel: 'gpt-4o-mini',
-    suggestedModels: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
+    suggestedModels: [
+      { id: 'gpt-4o-mini', label: 'GPT-4o Mini' },
+      { id: 'gpt-4o', label: 'GPT-4o' },
+      { id: 'gpt-4.1-mini', label: 'GPT-4.1 Mini' },
+    ],
     requiresBaseUrl: false,
     defaultBaseUrl: 'https://api.openai.com/v1',
     keyPlaceholder: 'sk-proj-...',
@@ -136,6 +149,15 @@ export const PROVIDER_CATALOG: ProviderMeta[] = [
     docsUrl: 'https://openrouter.ai/keys',
   },
 ];
+
+export function formatModelDisplayName(modelId: string | null | undefined): string {
+  if (!modelId) return '';
+  for (const p of PROVIDER_CATALOG) {
+    const found = p.suggestedModels.find((m) => m.id === modelId);
+    if (found) return found.label;
+  }
+  return modelId;
+}
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);

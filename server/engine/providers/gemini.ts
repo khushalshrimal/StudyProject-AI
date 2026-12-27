@@ -27,6 +27,7 @@ export const geminiAdapter: AIProviderAdapter = {
         ],
         generationConfig: {
           temperature: 0.35,
+          maxOutputTokens: 32768,
           responseMimeType: 'application/json',
         },
       }),
@@ -37,6 +38,19 @@ export const geminiAdapter: AIProviderAdapter = {
       if (errText.toLowerCase().includes('api key')) {
         throw new Error('INVALID_API_KEY: Google Gemini rejected the API key.');
       }
+      throw new Error(`PROVIDER_ERROR (${res.status}): ${errText.slice(0, 240)}`);
+    }
+
+    if (res.status === 404) {
+      throw new Error(
+        `MODEL_UNAVAILABLE: Model "${cleanModel}" was not found on Google Gemini API.`,
+      );
+    }
+
+    if (res.status === 429) {
+      throw new Error(
+        'RATE_LIMIT: Google Gemini API rate limit or quota exceeded. Please wait and retry.',
+      );
     }
 
     if (!res.ok) {

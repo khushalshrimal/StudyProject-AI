@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   api,
+  formatModelDisplayName,
   PROVIDER_CATALOG,
   type AIProviderId,
   type ConnectionStatus,
@@ -57,7 +58,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onConfigUpdated }) =
   const [provider, setProvider] = useState<AIProviderId>('gemini');
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
-  const [model, setModel] = useState('gemini-2.5-flash');
+  const [model, setModel] = useState('gemini-3.8-flash');
   const [baseUrl, setBaseUrl] = useState('');
 
   const [saving, setSaving] = useState(false);
@@ -241,8 +242,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onConfigUpdated }) =
               <div className="text-[11px] font-medium text-[#757e73] dark:text-[#7c867a]">
                 Active Model
               </div>
-              <div className="mt-0.5 truncate font-mono text-[12.5px] font-semibold text-[#141714] dark:text-[#f2f5f0]">
-                {config.model}
+              <div className="mt-0.5 truncate text-[13.5px] font-semibold text-[#141714] dark:text-[#f2f5f0]">
+                {formatModelDisplayName(config.model)}{' '}
+                <span className="font-mono text-[11px] font-normal text-[#757e73] dark:text-[#869084]">
+                  ({config.model})
+                </span>
               </div>
             </div>
             <div>
@@ -362,16 +366,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onConfigUpdated }) =
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {activeMeta.suggestedModels.map((m) => (
                   <button
-                    key={m}
+                    key={m.id}
                     type="button"
-                    onClick={() => setModel(m)}
-                    className={`rounded-lg border px-2 py-0.5 font-mono text-[11px] transition-colors ${
-                      model === m
+                    onClick={() => setModel(m.id)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                      model === m.id
                         ? 'border-[#8eb839] bg-[#edf4de] text-[#415f14] dark:border-[#a9d155]/40 dark:bg-[#232f1b] dark:text-[#bae068]'
                         : 'border-black/8 bg-black/[0.03] text-[#5c655b] hover:bg-black/[0.06] dark:border-white/10 dark:bg-white/[0.04] dark:text-[#98a296]'
                     }`}
                   >
-                    {m}
+                    {m.label}
                   </button>
                 ))}
               </div>

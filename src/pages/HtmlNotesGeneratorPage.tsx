@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   api,
+  formatModelDisplayName,
   PROVIDER_CATALOG,
   type SafeAIConfig,
   type SavedNoteSummary,
@@ -208,7 +209,7 @@ export const HtmlNotesGeneratorPage: React.FC<HtmlNotesGeneratorPageProps> = ({
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               <span>
-                {providerName} · {aiConfig.model}
+                {providerName} · {formatModelDisplayName(aiConfig.model)}
               </span>
             </button>
           ) : (

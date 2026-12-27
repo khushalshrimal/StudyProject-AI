@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ContentBlock, NotesDocument } from '../../../server/engine/schema';
-import type { SavedNoteFull } from '../../services/api';
+import { formatModelDisplayName, type SavedNoteFull } from '../../services/api';
 import { MermaidDiagram } from './MermaidDiagram';
 
 interface NotesReaderProps {
@@ -535,7 +535,7 @@ export const NotesReader: React.FC<NotesReaderProps> = ({
             <div className="sp-meta-strip">
               <span>Subject: {doc.subject}</span>
               <span>·</span>
-              <span>Generated with {note.provider_used} ({note.model_used})</span>
+              <span>Generated with {note.provider_used} ({formatModelDisplayName(note.model_used)})</span>
               <span>·</span>
               <span>Progress: {progressPct}%</span>
             </div>
