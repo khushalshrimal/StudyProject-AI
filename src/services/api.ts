@@ -193,6 +193,7 @@ export const api = {
       ok: boolean;
       status: ConnectionStatus;
       message: string;
+      availableModels?: string[];
       testedAt: string;
     }>('/api/settings/ai/test', {
       method: 'POST',

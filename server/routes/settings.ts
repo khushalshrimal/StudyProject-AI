@@ -218,6 +218,7 @@ router.post('/ai/test', async (req, res) => {
     ok: result.ok,
     status: result.status,
     message: result.message,
+    availableModels: result.availableModels,
     testedAt: now,
   });
 });

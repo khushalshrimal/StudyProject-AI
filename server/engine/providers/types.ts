@@ -19,6 +19,7 @@ export interface ProviderTestResult {
   ok: boolean;
   status: ConnectionStatus;
   message: string;
+  availableModels?: string[];
 }
 
 export interface AIProviderAdapter {
