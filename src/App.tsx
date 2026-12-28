@@ -10,6 +10,7 @@ import { PlaceholderView } from './components/PlaceholderView';
 import { SettingsPage } from './pages/SettingsPage';
 import { HtmlNotesGeneratorPage } from './pages/HtmlNotesGeneratorPage';
 import { MyNotesPage } from './pages/MyNotesPage';
+import { AttendanceTrackerPage } from './pages/AttendanceTrackerPage';
 import { NotesReader } from './components/notes/NotesReader';
 import { HERO_FEATURES } from './data/mockData';
 import { useTheme } from './hooks/useTheme';
@@ -224,6 +225,8 @@ export function App() {
               onOpenNote={handleOpenNote}
               onNotesChanged={refreshWorkspaceData}
             />
+          ) : activeRoute === 'attendance' ? (
+            <AttendanceTrackerPage onAttendanceChanged={refreshWorkspaceData} />
           ) : (
             <PlaceholderView
               route={activeRoute}

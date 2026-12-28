@@ -58,4 +58,27 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_activity_user_created
     ON activity_logs (user_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS attendance_settings (
+    user_id TEXT PRIMARY KEY,
+    min_percentage REAL NOT NULL DEFAULT 75,
+    overall_policy TEXT NOT NULL DEFAULT 'present_only',
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS attendance_imports (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    source_type TEXT NOT NULL,
+    file_name TEXT,
+    content_hash TEXT NOT NULL,
+    subject_count INTEGER NOT NULL,
+    overall_percentage REAL NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    records_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_attendance_user_created
+    ON attendance_imports (user_id, created_at DESC);
 `);

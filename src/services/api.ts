@@ -48,6 +48,84 @@ export interface ActivityLogRow {
   created_at: string;
 }
 
+export type AttendanceSourceType = 'excel' | 'csv' | 'image' | 'manual';
+export type OverallPolicy = 'present_only' | 'include_od' | 'include_od_makeup';
+export type AttendanceStatus = 'Safe' | 'Warning' | 'Critical';
+
+export interface AttendanceRecord {
+  subjectCode: string;
+  subjectName: string;
+  subjectType: string;
+  present: number | null;
+  od: number | null;
+  makeup: number | null;
+  absent: number | null;
+  percentage: number | null;
+  flaggedCells?: string[];
+  flagReason?: string;
+  status?: AttendanceStatus;
+}
+
+export interface AttendanceExtractionResult {
+  sourceType: 'excel' | 'csv' | 'image';
+  extractionMethod: string;
+  fileName: string;
+  records: AttendanceRecord[];
+  warnings: string[];
+  isDuplicate: boolean;
+}
+
+export interface AttendanceDashboardData {
+  settings: {
+    minPercentage: number;
+    overallPolicy: OverallPolicy;
+  };
+  activeReport: {
+    id: string;
+    sourceType: AttendanceSourceType;
+    fileName: string | null;
+    createdAt: string;
+    records: AttendanceRecord[];
+  } | null;
+  summary: {
+    overallPercentage: number;
+    totalSubjects: number;
+    totalPresent: number;
+    totalOD: number;
+    totalMakeup: number;
+    totalAbsent: number;
+    totalClasses: number;
+    policyLabel: string;
+    policyExplanation: string;
+  } | null;
+  insights: {
+    subjectCode: string;
+    subjectName: string;
+    percentage: number;
+    status: AttendanceStatus;
+    classesFor75: number | null;
+    classesFor80: number | null;
+    classesFor85: number | null;
+    maxAdditionalAbsences: number | null;
+    message: string;
+  }[];
+  alerts: {
+    severity: 'critical' | 'warning' | 'info';
+    title: string;
+    message: string;
+  }[];
+  history: {
+    id: string;
+    sourceType: AttendanceSourceType;
+    fileName: string | null;
+    subjectCount: number;
+    overallPercentage: number;
+    isActive: boolean;
+    createdAt: string;
+    records: AttendanceRecord[];
+  }[];
+}
+
 export interface ModelPreset {
   id: string;
   label: string;
@@ -229,6 +307,54 @@ export const api = {
     }),
 
   getActivity: () => requestJson<{ activity: ActivityLogRow[] }>('/api/activity'),
+
+  getAttendance: () => requestJson<AttendanceDashboardData>('/api/attendance'),
+
+  updateAttendanceSettings: (payload: {
+    minPercentage: number;
+    overallPolicy: OverallPolicy;
+  }) =>
+    requestJson<{ minPercentage: number; overallPolicy: OverallPolicy }>(
+      '/api/attendance/settings',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  extractAttendance: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return requestJson<AttendanceExtractionResult>('/api/attendance/extract', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
+  confirmAttendance: (payload: {
+    records: AttendanceRecord[];
+    sourceType: AttendanceSourceType;
+    fileName?: string;
+    allowDuplicate?: boolean;
+  }) =>
+    requestJson<{ saved: boolean; id: string }>('/api/attendance/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  activateAttendanceSnapshot: (id: string) =>
+    requestJson<{ activated: boolean }>(
+      `/api/attendance/history/${encodeURIComponent(id)}/activate`,
+      { method: 'POST' },
+    ),
+
+  deleteAttendanceSnapshot: (id: string) =>
+    requestJson<{ deleted: boolean }>(
+      `/api/attendance/history/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
 
   async generateNotesStream(
     formData: FormData,

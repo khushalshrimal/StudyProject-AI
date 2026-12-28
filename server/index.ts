@@ -6,6 +6,7 @@ import { db } from './db.ts';
 import { userContextMiddleware } from './middleware/userContext.ts';
 import notesRouter from './routes/notes.ts';
 import settingsRouter from './routes/settings.ts';
+import attendanceRouter from './routes/attendance.ts';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -44,6 +45,7 @@ app.use('/api/notes/generate', aiLimiter);
 
 app.use('/api/settings', settingsRouter);
 app.use('/api/notes', notesRouter);
+app.use('/api/attendance', attendanceRouter);
 
 app.use(
   (
