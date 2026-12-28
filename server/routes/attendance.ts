@@ -3,6 +3,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { extractFromSpreadsheet } from '../attendance/excelExtractor.ts';
 import { extractFromAttendanceImage } from '../attendance/imageExtractor.ts';
+import { extractFromPastedText } from '../attendance/textExtractor.ts';
 import {
   computeOverallSummary,
   computeRecordsHash,
@@ -185,6 +186,41 @@ router.put('/settings', (req, res) => {
   ).run(req.userId, pct, overallPolicy, now);
 
   return res.json({ minPercentage: pct, overallPolicy });
+});
+
+router.post('/extract-text', (req, res) => {
+  try {
+    const { text } = req.body as { text?: string };
+    if (typeof text !== 'string' || !text.trim()) {
+      return res
+        .status(400)
+        .json({ error: 'Please paste your ERP attendance report text.' });
+    }
+
+    const parsed = extractFromPastedText(text);
+    const hash = computeRecordsHash(parsed.records);
+    const activeRow = db
+      .prepare(
+        'SELECT content_hash FROM attendance_imports WHERE user_id = ? AND is_active = 1',
+      )
+      .get(req.userId) as { content_hash: string } | undefined;
+
+    return res.json({
+      sourceType: 'text',
+      extractionMethod: parsed.extractionMethod,
+      fileName: 'Pasted ERP Report',
+      records: parsed.records,
+      warnings: parsed.warnings,
+      isDuplicate: activeRow?.content_hash === hash,
+    });
+  } catch (err) {
+    return res.status(400).json({
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Failed to parse pasted attendance text.',
+    });
+  }
 });
 
 router.post('/extract', upload.single('file'), async (req, res) => {

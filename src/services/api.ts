@@ -48,7 +48,7 @@ export interface ActivityLogRow {
   created_at: string;
 }
 
-export type AttendanceSourceType = 'excel' | 'csv' | 'image' | 'manual';
+export type AttendanceSourceType = 'excel' | 'csv' | 'image' | 'text' | 'manual';
 export type OverallPolicy = 'present_only' | 'include_od' | 'include_od_makeup';
 export type AttendanceStatus = 'Safe' | 'Warning' | 'Critical';
 
@@ -67,7 +67,7 @@ export interface AttendanceRecord {
 }
 
 export interface AttendanceExtractionResult {
-  sourceType: 'excel' | 'csv' | 'image';
+  sourceType: 'excel' | 'csv' | 'image' | 'text';
   extractionMethod: string;
   fileName: string;
   records: AttendanceRecord[];
@@ -331,6 +331,13 @@ export const api = {
       body: fd,
     });
   },
+
+  extractAttendanceText: (text: string) =>
+    requestJson<AttendanceExtractionResult>('/api/attendance/extract-text', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    }),
 
   confirmAttendance: (payload: {
     records: AttendanceRecord[];

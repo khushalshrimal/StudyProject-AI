@@ -1,4 +1,4 @@
-export type AttendanceSourceType = 'excel' | 'csv' | 'image' | 'manual';
+export type AttendanceSourceType = 'excel' | 'csv' | 'image' | 'text' | 'manual';
 
 export type OverallPolicy =
   | 'present_only'
@@ -21,7 +21,7 @@ export interface AttendanceRecord {
 }
 
 export interface ExtractionResult {
-  sourceType: 'excel' | 'csv' | 'image';
+  sourceType: 'excel' | 'csv' | 'image' | 'text';
   extractionMethod: string;
   fileName: string;
   records: AttendanceRecord[];
