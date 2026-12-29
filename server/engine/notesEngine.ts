@@ -1,7 +1,4 @@
-import crypto from 'node:crypto';
-import { decryptApiKey } from '../crypto.ts';
-import { db } from '../db.ts';
-import type { NotesGenerationInput, UserAIConfigRecord } from '../types.ts';
+import type { AIProviderId, NotesGenerationInput } from '../types.ts';
 import {
   buildFullNotesPrompt,
   buildMasterSystemPrompt,
@@ -18,30 +15,25 @@ export interface GenerationProgressEvent {
   detail: string;
 }
 
+export interface ResolvedProviderCredentials {
+  provider: AIProviderId;
+  model: string;
+  baseUrl: string | null;
+  apiKey: string;
+}
+
 export async function generateStructuredNotes(
-  userId: string,
+  credentials: ResolvedProviderCredentials,
   input: NotesGenerationInput,
   onProgress?: (ev: GenerationProgressEvent) => void,
 ): Promise<{
-  noteId: string;
   document: NotesDocument;
   providerUsed: string;
   modelUsed: string;
 }> {
-  const row = db
-    .prepare('SELECT * FROM user_api_configs WHERE user_id = ?')
-    .get(userId) as UserAIConfigRecord | undefined;
-
-  if (!row) {
-    throw new Error(
-      'API_NOT_CONFIGURED: No AI provider API key is configured. Please configure one in Settings.',
-    );
-  }
-
-  const apiKey = decryptApiKey(row.encrypted_api_key);
-  const adapter = PROVIDER_ADAPTERS[row.provider];
+  const adapter = PROVIDER_ADAPTERS[credentials.provider];
   if (!adapter) {
-    throw new Error(`Unsupported AI provider: ${row.provider}`);
+    throw new Error(`Unsupported AI provider: ${credentials.provider}`);
   }
 
   const systemPrompt = buildMasterSystemPrompt(input.language);
@@ -59,20 +51,29 @@ export async function generateStructuredNotes(
     });
 
     const outlineRaw = await adapter.generateJson({
-      apiKey,
-      model: row.model,
-      baseUrl: row.base_url,
+      apiKey: credentials.apiKey,
+      model: credentials.model,
+      baseUrl: credentials.baseUrl,
       systemPrompt:
         'You are an academic curriculum architect. Return ONLY valid JSON.',
       userPrompt: buildOutlinePrompt(input),
       timeoutMs: 45000,
     });
 
-    let outlineTopics: { id: string; groupLabel: string; title: string; focus: string }[] =
-      [];
+    let outlineTopics: {
+      id: string;
+      groupLabel: string;
+      title: string;
+      focus: string;
+    }[] = [];
     try {
       const parsedOutline = JSON.parse(extractJsonString(outlineRaw)) as {
-        outline?: { id: string; groupLabel: string; title: string; focus: string }[];
+        outline?: {
+          id: string;
+          groupLabel: string;
+          title: string;
+          focus: string;
+        }[];
       };
       if (Array.isArray(parsedOutline.outline)) {
         outlineTopics = parsedOutline.outline;
@@ -93,9 +94,9 @@ export async function generateStructuredNotes(
       });
 
       const rawPart1 = await adapter.generateJson({
-        apiKey,
-        model: row.model,
-        baseUrl: row.base_url,
+        apiKey: credentials.apiKey,
+        model: credentials.model,
+        baseUrl: credentials.baseUrl,
         systemPrompt,
         userPrompt: buildFullNotesPrompt(input, part1Topics),
       });
@@ -107,9 +108,9 @@ export async function generateStructuredNotes(
       });
 
       const rawPart2 = await adapter.generateJson({
-        apiKey,
-        model: row.model,
-        baseUrl: row.base_url,
+        apiKey: credentials.apiKey,
+        model: credentials.model,
+        baseUrl: credentials.baseUrl,
         systemPrompt,
         userPrompt: buildFullNotesPrompt(input, part2Topics),
       });
@@ -133,7 +134,6 @@ export async function generateStructuredNotes(
     }
   }
 
-  // Standard single-pass or fallback if outline merge didn't produce a doc
   if (!finalDoc) {
     onProgress?.({
       stage: 'generating',
@@ -142,9 +142,9 @@ export async function generateStructuredNotes(
     });
 
     const raw = await adapter.generateJson({
-      apiKey,
-      model: row.model,
-      baseUrl: row.base_url,
+      apiKey: credentials.apiKey,
+      model: credentials.model,
+      baseUrl: credentials.baseUrl,
       systemPrompt,
       userPrompt: buildFullNotesPrompt(input),
     });
@@ -157,7 +157,6 @@ export async function generateStructuredNotes(
 
     let validation = validateNotesJson(raw);
 
-    // Controlled single repair attempt if validation found issues
     if (!validation.valid) {
       onProgress?.({
         stage: 'repairing',
@@ -166,9 +165,9 @@ export async function generateStructuredNotes(
       });
 
       const repairedRaw = await adapter.generateJson({
-        apiKey,
-        model: row.model,
-        baseUrl: row.base_url,
+        apiKey: credentials.apiKey,
+        model: credentials.model,
+        baseUrl: credentials.baseUrl,
         systemPrompt,
         userPrompt: buildRepairPrompt(raw, validation.issues),
         timeoutMs: 60000,
@@ -180,66 +179,15 @@ export async function generateStructuredNotes(
     }
 
     if (!validation.document) {
-      throw new Error(
-        `VALIDATION_FAILED: ${validation.issues.join('; ')}`,
-      );
+      throw new Error(`VALIDATION_FAILED: ${validation.issues.join('; ')}`);
     }
 
     finalDoc = validation.document;
   }
 
-  onProgress?.({
-    stage: 'saving',
-    percent: 96,
-    detail: 'Saving notes to your Studyproject AI library...',
-  });
-
-  const noteId = crypto.randomUUID();
-  const now = new Date().toISOString();
-
-  db.prepare(
-    `INSERT INTO generated_notes (
-      id, user_id, subject, chapter, topic, difficulty, notes_length,
-      language_pref, provider_used, model_used, title, notes_json,
-      reading_progress, is_completed, bookmarks_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '[]', ?, ?)`,
-  ).run(
-    noteId,
-    userId,
-    input.subject,
-    input.chapter,
-    input.topic || input.chapter,
-    input.difficulty,
-    input.length,
-    input.language,
-    row.provider,
-    row.model,
-    finalDoc.chapterTitle,
-    JSON.stringify(finalDoc),
-    now,
-    now,
-  );
-
-  db.prepare(
-    `INSERT INTO activity_logs (id, user_id, title, category, created_at)
-     VALUES (?, ?, ?, 'notes', ?)`,
-  ).run(
-    crypto.randomUUID(),
-    userId,
-    `Generated HTML notes on "${finalDoc.chapterTitle}"`,
-    now,
-  );
-
-  onProgress?.({
-    stage: 'complete',
-    percent: 100,
-    detail: 'Notes ready!',
-  });
-
   return {
-    noteId,
     document: finalDoc,
-    providerUsed: row.provider,
-    modelUsed: row.model,
+    providerUsed: credentials.provider,
+    modelUsed: credentials.model,
   };
 }

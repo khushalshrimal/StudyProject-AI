@@ -1,9 +1,7 @@
-import crypto from 'node:crypto';
 import { Router } from 'express';
 import multer from 'multer';
 import { extractFromSpreadsheet } from '../attendance/excelExtractor.ts';
 import { extractFromAttendanceImage } from '../attendance/imageExtractor.ts';
-import { extractFromPastedText } from '../attendance/textExtractor.ts';
 import {
   computeOverallSummary,
   computeRecordsHash,
@@ -11,13 +9,15 @@ import {
   getSubjectStatus,
   normalizeAndValidateRecord,
 } from '../attendance/normalizer.ts';
+import { extractFromPastedText } from '../attendance/textExtractor.ts';
 import type {
   AttendanceRecord,
   AttendanceSettings,
   AttendanceSourceType,
   OverallPolicy,
 } from '../attendance/types.ts';
-import { db } from '../db.ts';
+import { createUserSupabaseClient } from '../lib/supabase.ts';
+import { requireAuth } from '../middleware/userContext.ts';
 
 const router = Router();
 
@@ -34,161 +34,179 @@ const VALID_POLICIES: OverallPolicy[] = [
   'include_od_makeup',
 ];
 
-function getSettings(userId: string): AttendanceSettings {
-  const row = db
-    .prepare(
-      'SELECT min_percentage, overall_policy FROM attendance_settings WHERE user_id = ?',
-    )
-    .get(userId) as
-    | { min_percentage: number; overall_policy: OverallPolicy }
-    | undefined;
+async function getUserAttendanceSettings(
+  accessToken: string,
+): Promise<AttendanceSettings> {
+  const sb = createUserSupabaseClient(accessToken);
+  const { data } = await sb
+    .from('user_settings')
+    .select('min_attendance_percentage, overall_policy')
+    .maybeSingle();
 
   return {
-    minPercentage: row?.min_percentage ?? 75,
-    overallPolicy: row?.overall_policy ?? 'present_only',
+    minPercentage: Number(data?.min_attendance_percentage ?? 75),
+    overallPolicy: (data?.overall_policy as OverallPolicy) ?? 'present_only',
   };
 }
 
-interface ImportRow {
-  id: string;
-  user_id: string;
-  source_type: AttendanceSourceType;
-  file_name: string | null;
-  content_hash: string;
-  subject_count: number;
-  overall_percentage: number;
-  is_active: number;
-  records_json: string;
-  created_at: string;
-}
+router.get('/', requireAuth, async (req, res) => {
+  try {
+    const sb = createUserSupabaseClient(req.accessToken!);
+    const settings = await getUserAttendanceSettings(req.accessToken!);
 
-router.get('/', (req, res) => {
-  const settings = getSettings(req.userId);
-  const imports = db
-    .prepare(
-      `SELECT id, user_id, source_type, file_name, content_hash, subject_count,
-              overall_percentage, is_active, records_json, created_at
-       FROM attendance_imports
-       WHERE user_id = ?
-       ORDER BY created_at DESC`,
-    )
-    .all(req.userId) as ImportRow[];
+    const { data: reports, error: repErr } = await sb
+      .from('attendance_reports')
+      .select('*')
+      .order('created_at', { ascending: false });
 
-  const active = imports.find((r) => r.is_active === 1) || null;
-  const records: AttendanceRecord[] = active
-    ? (JSON.parse(active.records_json) as AttendanceRecord[])
-    : [];
+    if (repErr) throw repErr;
 
-  const summary =
-    records.length > 0
-      ? computeOverallSummary(records, settings.overallPolicy)
-      : null;
+    const { data: allSubjects, error: subErr } = await sb
+      .from('attendance_subjects')
+      .select('*');
 
-  const insights =
-    records.length > 0
-      ? generateSmartInsights(
-          records,
-          settings.overallPolicy,
-          settings.minPercentage,
-        )
-      : [];
+    if (subErr) throw subErr;
 
-  const enrichedRecords = records.map((r) => ({
-    ...r,
-    status: getSubjectStatus(r.percentage, settings.minPercentage),
-  }));
+    const active = (reports || []).find((r) => r.is_active) || null;
+    const subjectsByReport = new Map<string, AttendanceRecord[]>();
+    for (const s of allSubjects || []) {
+      const arr = subjectsByReport.get(s.report_id) || [];
+      arr.push({
+        subjectCode: s.subject_code,
+        subjectName: s.subject_name,
+        subjectType: s.subject_type,
+        present: s.present,
+        od: s.od,
+        makeup: s.makeup,
+        absent: s.absent,
+        percentage: Number(s.percentage),
+      });
+      subjectsByReport.set(s.report_id, arr);
+    }
 
-  const criticalSubjects = insights.filter((i) => i.status === 'Critical');
-  const warningSubjects = insights.filter((i) => i.status === 'Warning');
+    const activeRecords = active ? subjectsByReport.get(active.id) || [] : [];
+    const summary =
+      activeRecords.length > 0
+        ? computeOverallSummary(activeRecords, settings.overallPolicy)
+        : null;
+    const insights =
+      activeRecords.length > 0
+        ? generateSmartInsights(
+            activeRecords,
+            settings.overallPolicy,
+            settings.minPercentage,
+          )
+        : [];
 
-  const alerts: {
-    severity: 'critical' | 'warning' | 'info';
-    title: string;
-    message: string;
-  }[] = [];
+    const enrichedRecords = activeRecords.map((r) => ({
+      ...r,
+      status: getSubjectStatus(r.percentage, settings.minPercentage),
+    }));
 
-  if (summary && summary.overallPercentage < settings.minPercentage) {
-    alerts.push({
-      severity: 'critical',
-      title: `Overall attendance below ${settings.minPercentage}%`,
-      message: `Your overall attendance is ${summary.overallPercentage.toFixed(2)}% based on your latest imported report (${summary.policyLabel}).`,
+    const criticalSubjects = insights.filter((i) => i.status === 'Critical');
+    const warningSubjects = insights.filter((i) => i.status === 'Warning');
+
+    const alerts: {
+      severity: 'critical' | 'warning' | 'info';
+      title: string;
+      message: string;
+    }[] = [];
+
+    if (summary && summary.overallPercentage < settings.minPercentage) {
+      alerts.push({
+        severity: 'critical',
+        title: `Overall attendance below ${settings.minPercentage}%`,
+        message: `Your overall attendance is ${summary.overallPercentage.toFixed(2)}% based on your latest imported report (${summary.policyLabel}).`,
+      });
+    }
+    for (const c of criticalSubjects) {
+      alerts.push({
+        severity: 'critical',
+        title: `${c.subjectName} (${c.percentage.toFixed(2)}%)`,
+        message: c.message,
+      });
+    }
+    for (const w of warningSubjects) {
+      alerts.push({
+        severity: 'warning',
+        title: `${w.subjectName} approaching minimum (${w.percentage.toFixed(2)}%)`,
+        message: w.message,
+      });
+    }
+
+    return res.json({
+      settings,
+      activeReport: active
+        ? {
+            id: active.id,
+            sourceType: active.source_type,
+            fileName: active.file_name,
+            createdAt: active.created_at,
+            records: enrichedRecords,
+          }
+        : null,
+      summary,
+      insights,
+      alerts,
+      history: (reports || []).map((imp) => ({
+        id: imp.id,
+        sourceType: imp.source_type,
+        fileName: imp.file_name,
+        subjectCount: imp.subject_count,
+        overallPercentage: Number(imp.overall_percentage ?? 0),
+        isActive: Boolean(imp.is_active),
+        createdAt: imp.created_at,
+        records: subjectsByReport.get(imp.id) || [],
+      })),
+    });
+  } catch (err) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to load attendance.',
     });
   }
-
-  for (const c of criticalSubjects) {
-    alerts.push({
-      severity: 'critical',
-      title: `${c.subjectName} (${c.percentage.toFixed(2)}%)`,
-      message: c.message,
-    });
-  }
-
-  for (const w of warningSubjects) {
-    alerts.push({
-      severity: 'warning',
-      title: `${w.subjectName} approaching minimum (${w.percentage.toFixed(2)}%)`,
-      message: w.message,
-    });
-  }
-
-  res.json({
-    settings,
-    activeReport: active
-      ? {
-          id: active.id,
-          sourceType: active.source_type,
-          fileName: active.file_name,
-          createdAt: active.created_at,
-          records: enrichedRecords,
-        }
-      : null,
-    summary,
-    insights,
-    alerts,
-    history: imports.map((imp) => ({
-      id: imp.id,
-      sourceType: imp.source_type,
-      fileName: imp.file_name,
-      subjectCount: imp.subject_count,
-      overallPercentage: imp.overall_percentage,
-      isActive: imp.is_active === 1,
-      createdAt: imp.created_at,
-      records: JSON.parse(imp.records_json) as AttendanceRecord[],
-    })),
-  });
 });
 
-router.put('/settings', (req, res) => {
-  const { minPercentage, overallPolicy } = req.body as {
-    minPercentage?: number;
-    overallPolicy?: string;
-  };
+router.put('/settings', requireAuth, async (req, res) => {
+  try {
+    const { minPercentage, overallPolicy } = req.body as {
+      minPercentage?: number;
+      overallPolicy?: string;
+    };
 
-  const pct = Number(minPercentage);
-  if (!Number.isFinite(pct) || pct < 1 || pct > 100) {
-    return res
-      .status(400)
-      .json({ error: 'Minimum attendance percentage must be between 1 and 100.' });
+    const pct = Number(minPercentage);
+    if (!Number.isFinite(pct) || pct < 1 || pct > 100) {
+      return res
+        .status(400)
+        .json({ error: 'Minimum attendance percentage must be between 1 and 100.' });
+    }
+
+    if (!overallPolicy || !VALID_POLICIES.includes(overallPolicy as OverallPolicy)) {
+      return res.status(400).json({ error: 'Invalid overall attendance policy.' });
+    }
+
+    const sb = createUserSupabaseClient(req.accessToken!);
+    const { error } = await sb.from('user_settings').upsert(
+      {
+        user_id: req.userId!,
+        min_attendance_percentage: pct,
+        overall_policy: overallPolicy,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' },
+    );
+
+    if (error) throw error;
+    return res.json({ minPercentage: pct, overallPolicy });
+  } catch (err) {
+    return res.status(500).json({
+      error:
+        err instanceof Error ? err.message : 'Failed to save attendance policy.',
+    });
   }
-
-  if (!overallPolicy || !VALID_POLICIES.includes(overallPolicy as OverallPolicy)) {
-    return res.status(400).json({ error: 'Invalid overall attendance policy.' });
-  }
-
-  const now = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO attendance_settings (user_id, min_percentage, overall_policy, updated_at)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET
-       min_percentage = excluded.min_percentage,
-       overall_policy = excluded.overall_policy,
-       updated_at = excluded.updated_at`,
-  ).run(req.userId, pct, overallPolicy, now);
-
-  return res.json({ minPercentage: pct, overallPolicy });
 });
 
-router.post('/extract-text', (req, res) => {
+// Guest-accessible stateless extraction endpoints
+router.post('/extract-text', async (req, res) => {
   try {
     const { text } = req.body as { text?: string };
     if (typeof text !== 'string' || !text.trim()) {
@@ -199,11 +217,17 @@ router.post('/extract-text', (req, res) => {
 
     const parsed = extractFromPastedText(text);
     const hash = computeRecordsHash(parsed.records);
-    const activeRow = db
-      .prepare(
-        'SELECT content_hash FROM attendance_imports WHERE user_id = ? AND is_active = 1',
-      )
-      .get(req.userId) as { content_hash: string } | undefined;
+    let isDuplicate = false;
+
+    if (!req.isGuest && req.accessToken) {
+      const sb = createUserSupabaseClient(req.accessToken);
+      const { data: activeRow } = await sb
+        .from('attendance_reports')
+        .select('content_hash')
+        .eq('is_active', true)
+        .maybeSingle();
+      isDuplicate = activeRow?.content_hash === hash;
+    }
 
     return res.json({
       sourceType: 'text',
@@ -211,7 +235,7 @@ router.post('/extract-text', (req, res) => {
       fileName: 'Pasted ERP Report',
       records: parsed.records,
       warnings: parsed.warnings,
-      isDuplicate: activeRow?.content_hash === hash,
+      isDuplicate,
     });
   } catch (err) {
     return res.status(400).json({
@@ -268,13 +292,17 @@ router.post('/extract', upload.single('file'), async (req, res) => {
     }
 
     const hash = computeRecordsHash(result.records);
-    const activeRow = db
-      .prepare(
-        'SELECT content_hash FROM attendance_imports WHERE user_id = ? AND is_active = 1',
-      )
-      .get(req.userId) as { content_hash: string } | undefined;
+    let isDuplicate = false;
 
-    const isDuplicate = activeRow?.content_hash === hash;
+    if (!req.isGuest && req.accessToken) {
+      const sb = createUserSupabaseClient(req.accessToken);
+      const { data: activeRow } = await sb
+        .from('attendance_reports')
+        .select('content_hash')
+        .eq('is_active', true)
+        .maybeSingle();
+      isDuplicate = activeRow?.content_hash === hash;
+    }
 
     return res.json({
       sourceType: result.sourceType,
@@ -294,144 +322,177 @@ router.post('/extract', upload.single('file'), async (req, res) => {
   }
 });
 
-router.post('/confirm', (req, res) => {
-  const { records, sourceType, fileName, allowDuplicate } = req.body as {
-    records?: Partial<AttendanceRecord>[];
-    sourceType?: AttendanceSourceType;
-    fileName?: string;
-    allowDuplicate?: boolean;
-  };
+router.post('/confirm', requireAuth, async (req, res) => {
+  try {
+    const { records, sourceType, fileName } = req.body as {
+      records?: Partial<AttendanceRecord>[];
+      sourceType?: AttendanceSourceType;
+      fileName?: string;
+    };
 
-  if (!Array.isArray(records) || records.length === 0) {
-    return res
-      .status(400)
-      .json({ error: 'At least one attendance subject record is required.' });
-  }
-
-  const normalized = records.map(normalizeAndValidateRecord);
-  const incomplete = normalized.filter(
-    (r) =>
-      !r.subjectCode ||
-      !r.subjectName ||
-      r.present === null ||
-      r.od === null ||
-      r.makeup === null ||
-      r.absent === null ||
-      r.percentage === null,
-  );
-
-  if (incomplete.length > 0) {
-    return res.status(400).json({
-      error: `Please complete all required fields for: ${incomplete
-        .map((r) => r.subjectName || r.subjectCode || 'Unnamed row')
-        .join(', ')}`,
-    });
-  }
-
-  const hash = computeRecordsHash(normalized);
-  const activeRow = db
-    .prepare(
-      'SELECT content_hash FROM attendance_imports WHERE user_id = ? AND is_active = 1',
-    )
-    .get(req.userId) as { content_hash: string } | undefined;
-
-  if (activeRow?.content_hash === hash && !allowDuplicate) {
-    return res.status(409).json({
-      error:
-        'This attendance report is identical to your current active report. Confirm replace if you want to save a duplicate snapshot.',
-      isDuplicate: true,
-    });
-  }
-
-  const settings = getSettings(req.userId);
-  const summary = computeOverallSummary(normalized, settings.overallPolicy);
-  const id = crypto.randomUUID();
-  const now = new Date().toISOString();
-
-  db.prepare(
-    'UPDATE attendance_imports SET is_active = 0 WHERE user_id = ?',
-  ).run(req.userId);
-
-  db.prepare(
-    `INSERT INTO attendance_imports (
-      id, user_id, source_type, file_name, content_hash, subject_count,
-      overall_percentage, is_active, records_json, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-  ).run(
-    id,
-    req.userId,
-    sourceType || 'manual',
-    fileName || null,
-    hash,
-    normalized.length,
-    summary.overallPercentage,
-    JSON.stringify(normalized),
-    now,
-  );
-
-  db.prepare(
-    `INSERT INTO activity_logs (id, user_id, title, category, created_at)
-     VALUES (?, ?, ?, 'attendance', ?)`,
-  ).run(
-    crypto.randomUUID(),
-    req.userId,
-    `Imported ${normalized.length} subjects (${sourceType || 'manual'}) · Overall ${summary.overallPercentage.toFixed(2)}%`,
-    now,
-  );
-
-  return res.json({ saved: true, id, summary });
-});
-
-router.post('/history/:id/activate', (req, res) => {
-  const row = db
-    .prepare(
-      'SELECT id FROM attendance_imports WHERE id = ? AND user_id = ?',
-    )
-    .get(req.params.id, req.userId);
-
-  if (!row) {
-    return res.status(404).json({ error: 'Import snapshot not found.' });
-  }
-
-  db.prepare('UPDATE attendance_imports SET is_active = 0 WHERE user_id = ?').run(
-    req.userId,
-  );
-  db.prepare(
-    'UPDATE attendance_imports SET is_active = 1 WHERE id = ? AND user_id = ?',
-  ).run(req.params.id, req.userId);
-
-  return res.json({ activated: true });
-});
-
-router.delete('/history/:id', (req, res) => {
-  const row = db
-    .prepare(
-      'SELECT is_active FROM attendance_imports WHERE id = ? AND user_id = ?',
-    )
-    .get(req.params.id, req.userId) as { is_active: number } | undefined;
-
-  if (!row) {
-    return res.status(404).json({ error: 'Import snapshot not found.' });
-  }
-
-  db.prepare(
-    'DELETE FROM attendance_imports WHERE id = ? AND user_id = ?',
-  ).run(req.params.id, req.userId);
-
-  if (row.is_active === 1) {
-    const latest = db
-      .prepare(
-        'SELECT id FROM attendance_imports WHERE user_id = ? ORDER BY created_at DESC LIMIT 1',
-      )
-      .get(req.userId) as { id: string } | undefined;
-    if (latest) {
-      db.prepare('UPDATE attendance_imports SET is_active = 1 WHERE id = ?').run(
-        latest.id,
-      );
+    if (!Array.isArray(records) || records.length === 0) {
+      return res
+        .status(400)
+        .json({ error: 'At least one attendance subject record is required.' });
     }
-  }
 
-  return res.json({ deleted: true });
+    const normalized = records.map(normalizeAndValidateRecord);
+    const incomplete = normalized.filter(
+      (r) =>
+        !r.subjectCode ||
+        !r.subjectName ||
+        r.present === null ||
+        r.od === null ||
+        r.makeup === null ||
+        r.absent === null ||
+        r.percentage === null,
+    );
+
+    if (incomplete.length > 0) {
+      return res.status(400).json({
+        error: `Please complete all required fields for: ${incomplete
+          .map((r) => r.subjectName || r.subjectCode || 'Unnamed row')
+          .join(', ')}`,
+      });
+    }
+
+    const sb = createUserSupabaseClient(req.accessToken!);
+    const hash = computeRecordsHash(normalized);
+
+    const { data: existingDup } = await sb
+      .from('attendance_reports')
+      .select('id')
+      .eq('content_hash', hash)
+      .maybeSingle();
+
+    if (existingDup) {
+      return res.status(409).json({
+        error:
+          'This exact attendance report has already been saved in your Import History. You can activate it from Import History.',
+        isDuplicate: true,
+      });
+    }
+
+    const settings = await getUserAttendanceSettings(req.accessToken!);
+    const summary = computeOverallSummary(normalized, settings.overallPolicy);
+
+    await sb
+      .from('attendance_reports')
+      .update({ is_active: false })
+      .eq('user_id', req.userId!);
+
+    const { data: insertedReport, error: repErr } = await sb
+      .from('attendance_reports')
+      .insert({
+        user_id: req.userId!,
+        source_type: sourceType || 'manual',
+        file_name: fileName || null,
+        content_hash: hash,
+        subject_count: normalized.length,
+        overall_percentage: summary.overallPercentage,
+        calculation_policy: settings.overallPolicy,
+        is_active: true,
+      })
+      .select('id')
+      .single();
+
+    if (repErr || !insertedReport) {
+      throw new Error(repErr?.message || 'Failed to save attendance report.');
+    }
+
+    const { error: subErr } = await sb.from('attendance_subjects').insert(
+      normalized.map((r) => ({
+        report_id: insertedReport.id,
+        user_id: req.userId!,
+        subject_code: r.subjectCode,
+        subject_name: r.subjectName,
+        subject_type: r.subjectType,
+        present: r.present!,
+        od: r.od!,
+        makeup: r.makeup!,
+        absent: r.absent!,
+        percentage: r.percentage!,
+      })),
+    );
+
+    if (subErr) {
+      await sb.from('attendance_reports').delete().eq('id', insertedReport.id);
+      throw new Error(subErr.message);
+    }
+
+    await sb.from('activity_logs').insert({
+      user_id: req.userId!,
+      title: `Imported ${normalized.length} subjects (${sourceType || 'manual'}) · Overall ${summary.overallPercentage.toFixed(2)}%`,
+      category: 'attendance',
+    });
+
+    return res.json({ saved: true, id: insertedReport.id, summary });
+  } catch (err) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to save attendance.',
+    });
+  }
+});
+
+router.post('/history/:id/activate', requireAuth, async (req, res) => {
+  try {
+    const sb = createUserSupabaseClient(req.accessToken!);
+    await sb
+      .from('attendance_reports')
+      .update({ is_active: false })
+      .eq('user_id', req.userId!);
+
+    const { error } = await sb
+      .from('attendance_reports')
+      .update({ is_active: true })
+      .eq('id', req.params.id);
+
+    if (error) throw error;
+    return res.json({ activated: true });
+  } catch (err) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to activate snapshot.',
+    });
+  }
+});
+
+router.delete('/history/:id', requireAuth, async (req, res) => {
+  try {
+    const sb = createUserSupabaseClient(req.accessToken!);
+    const { data: target } = await sb
+      .from('attendance_reports')
+      .select('is_active')
+      .eq('id', req.params.id)
+      .maybeSingle();
+
+    const { error } = await sb
+      .from('attendance_reports')
+      .delete()
+      .eq('id', req.params.id);
+
+    if (error) throw error;
+
+    if (target?.is_active) {
+      const { data: latest } = await sb
+        .from('attendance_reports')
+        .select('id')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (latest) {
+        await sb
+          .from('attendance_reports')
+          .update({ is_active: true })
+          .eq('id', latest.id);
+      }
+    }
+
+    return res.json({ deleted: true });
+  } catch (err) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to delete snapshot.',
+    });
+  }
 });
 
 export default router;

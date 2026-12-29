@@ -5,7 +5,10 @@ export type RouteId =
   | 'my-notes'
   | 'attendance'
   | 'progress'
-  | 'settings';
+  | 'settings'
+  | 'login'
+  | 'register'
+  | 'forgot-password';
 
 export type ThemeMode = 'dark' | 'light';
 

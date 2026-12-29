@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopNav } from './components/layout/TopNav';
 import { HeroBanner } from './components/dashboard/HeroBanner';
@@ -11,7 +11,11 @@ import { SettingsPage } from './pages/SettingsPage';
 import { HtmlNotesGeneratorPage } from './pages/HtmlNotesGeneratorPage';
 import { MyNotesPage } from './pages/MyNotesPage';
 import { AttendanceTrackerPage } from './pages/AttendanceTrackerPage';
+import { AuthPages } from './pages/AuthPages';
+import { GuestSyncModal } from './components/auth/GuestSyncModal';
 import { NotesReader } from './components/notes/NotesReader';
+import { useAuth } from './contexts/AuthContext';
+import { guestDb } from './lib/guestDb';
 import { HERO_FEATURES } from './data/mockData';
 import { useTheme } from './hooks/useTheme';
 import {
@@ -31,6 +35,9 @@ const ROUTE_PATHS: Record<RouteId, string> = {
   attendance: '/attendance',
   progress: '/progress',
   settings: '/settings',
+  login: '/login',
+  register: '/register',
+  'forgot-password': '/forgot-password',
 };
 
 function parseLocation(pathname: string): {
@@ -49,6 +56,7 @@ function parseLocation(pathname: string): {
 
 export function App() {
   const { theme, toggleTheme } = useTheme();
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
   const initialLoc = parseLocation(window.location.pathname);
 
   const [activeRoute, setActiveRoute] = useState<RouteId>(initialLoc.route);
@@ -64,6 +72,17 @@ export function App() {
   const [savedNotes, setSavedNotes] = useState<SavedNoteSummary[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLogRow[]>([]);
 
+  // Guest-to-cloud sync modal state
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [syncCounts, setSyncCounts] = useState({
+    notes: 0,
+    bookmarks: 0,
+    attendanceReports: 0,
+    activity: 0,
+    total: 0,
+  });
+  const promptedUserRef = useRef<string | null>(null);
+
   const refreshWorkspaceData = useCallback(async () => {
     try {
       const [cfg, notesRes, actRes] = await Promise.all([
@@ -75,13 +94,37 @@ export function App() {
       setSavedNotes(notesRes.notes);
       setActivityLogs(actRes.activity);
     } catch {
-      // Backend might still be starting during initial load
+      // ignore transient startup errors
     }
   }, []);
 
   useEffect(() => {
+    if (authLoading) return;
+    // Reset current opened note when auth identity changes so previous user data is never leaked
+    setOpenedNote(null);
     refreshWorkspaceData();
-  }, [refreshWorkspaceData]);
+  }, [authLoading, isAuthenticated, user?.id, refreshWorkspaceData]);
+
+  // Detect local guest data when user logs in
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id) {
+      promptedUserRef.current = null;
+      setSyncModalOpen(false);
+      return;
+    }
+    if (promptedUserRef.current === user.id) return;
+    promptedUserRef.current = user.id;
+
+    guestDb
+      .getPendingSyncCounts()
+      .then((counts) => {
+        if (counts.total > 0) {
+          setSyncCounts(counts);
+          setSyncModalOpen(true);
+        }
+      })
+      .catch(() => {});
+  }, [isAuthenticated, user?.id]);
 
   useEffect(() => {
     if (!activeNoteId) {
@@ -103,7 +146,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeNoteId]);
+  }, [activeNoteId, isAuthenticated]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -134,6 +177,12 @@ export function App() {
     }
   };
 
+  const handleOpenSyncFromSettings = async () => {
+    const counts = await guestDb.getPendingSyncCounts();
+    setSyncCounts(counts);
+    setSyncModalOpen(true);
+  };
+
   const filteredFeatures = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return HERO_FEATURES;
@@ -145,7 +194,6 @@ export function App() {
     );
   }, [searchQuery]);
 
-  // Dedicated full-screen Reference HTML Reader when a note is open
   if (activeNoteId && openedNote) {
     return (
       <NotesReader
@@ -178,7 +226,15 @@ export function App() {
         />
 
         <main className="mx-auto w-full max-w-[1360px] flex-1 space-y-6 p-4 sm:p-6 lg:p-7">
-          {activeRoute === 'dashboard' ? (
+          {activeRoute === 'login' ||
+          activeRoute === 'register' ||
+          activeRoute === 'forgot-password' ? (
+            <AuthPages
+              mode={activeRoute}
+              onNavigate={handleNavigate}
+              onAuthSuccess={() => handleNavigate('dashboard')}
+            />
+          ) : activeRoute === 'dashboard' ? (
             <>
               <HeroBanner />
 
@@ -211,6 +267,7 @@ export function App() {
               onConfigUpdated={(cfg) => {
                 setAiConfig(cfg);
               }}
+              onOpenSyncModal={handleOpenSyncFromSettings}
             />
           ) : activeRoute === 'html-notes' ? (
             <HtmlNotesGeneratorPage
@@ -231,10 +288,21 @@ export function App() {
             <PlaceholderView
               route={activeRoute}
               onBackToDashboard={() => handleNavigate('dashboard')}
+              onNavigate={handleNavigate}
             />
           )}
         </main>
       </div>
+
+      {isAuthenticated && user && (
+        <GuestSyncModal
+          open={syncModalOpen}
+          userId={user.id}
+          counts={syncCounts}
+          onClose={() => setSyncModalOpen(false)}
+          onSyncComplete={refreshWorkspaceData}
+        />
+      )}
     </div>
   );
 }

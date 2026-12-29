@@ -1,12 +1,13 @@
 import { Router } from 'express';
 import { decryptApiKey, encryptApiKey, maskApiKey } from '../crypto.ts';
-import { db } from '../db.ts';
 import { PROVIDER_ADAPTERS, PROVIDER_DEFAULTS } from '../engine/providers/index.ts';
-import type {
-  AIProviderId,
-  SafeAIConfigResponse,
-  UserAIConfigRecord,
-} from '../types.ts';
+import {
+  createUserSupabaseClient,
+  getAdminSupabaseClient,
+  hasSupabaseSecretKey,
+} from '../lib/supabase.ts';
+import { requireAuth } from '../middleware/userContext.ts';
+import type { AIProviderId, ConnectionStatus, SafeAIConfigResponse } from '../types.ts';
 
 const router = Router();
 
@@ -34,132 +35,184 @@ function isValidBaseUrl(rawUrl: string): boolean {
   }
 }
 
-router.get('/ai', (req, res) => {
-  const row = db
-    .prepare('SELECT * FROM user_api_configs WHERE user_id = ?')
-    .get(req.userId) as UserAIConfigRecord | undefined;
+router.get('/ai', requireAuth, async (req, res) => {
+  try {
+    const sb = createUserSupabaseClient(req.accessToken!);
+    const { data: rows, error } = await sb
+      .from('user_api_keys')
+      .select('id, provider, model, base_url, key_hint, status, is_active, last_tested_at, updated_at')
+      .order('is_active', { ascending: false })
+      .order('updated_at', { ascending: false });
 
-  if (!row) {
-    const empty: SafeAIConfigResponse = {
-      configured: false,
-      provider: null,
-      model: null,
-      baseUrl: null,
-      keyHint: null,
-      status: 'Not Configured',
-      lastTestedAt: null,
-      updatedAt: null,
-    };
-    return res.json(empty);
-  }
+    if (error) throw error;
 
-  const safe: SafeAIConfigResponse = {
-    configured: true,
-    provider: row.provider,
-    model: row.model,
-    baseUrl: row.base_url,
-    keyHint: row.key_hint,
-    status: row.status,
-    lastTestedAt: row.last_tested_at,
-    updatedAt: row.updated_at,
-  };
-  return res.json(safe);
-});
+    const active = rows?.find((r) => r.is_active) || rows?.[0] || null;
+    if (!active) {
+      const empty: SafeAIConfigResponse = {
+        configured: false,
+        provider: null,
+        model: null,
+        baseUrl: null,
+        keyHint: null,
+        status: 'Not Configured',
+        lastTestedAt: null,
+        updatedAt: null,
+      };
+      return res.json({ ...empty, configs: [] });
+    }
 
-router.post('/ai', (req, res) => {
-  const { provider, apiKey, model, baseUrl } = req.body as {
-    provider?: string;
-    apiKey?: string;
-    model?: string;
-    baseUrl?: string;
-  };
-
-  if (!provider || !VALID_PROVIDERS.includes(provider as AIProviderId)) {
-    return res.status(400).json({ error: 'Invalid AI provider selected.' });
-  }
-
-  const typedProvider = provider as AIProviderId;
-  const cleanModel = (model || PROVIDER_DEFAULTS[typedProvider].defaultModel).trim();
-  if (!cleanModel || cleanModel.length > 120) {
-    return res.status(400).json({ error: 'Please provide a valid model name.' });
-  }
-
-  const cleanBaseUrl = baseUrl?.trim() || PROVIDER_DEFAULTS[typedProvider].defaultBaseUrl;
-  if (typedProvider === 'custom' && !cleanBaseUrl) {
-    return res
-      .status(400)
-      .json({ error: 'Custom OpenAI-compatible API requires a Base URL.' });
-  }
-  if (cleanBaseUrl && !isValidBaseUrl(cleanBaseUrl)) {
-    return res.status(400).json({
-      error: 'Base URL must be a valid HTTPS URL (or http://localhost for local models).',
+    return res.json({
+      configured: true,
+      provider: active.provider,
+      model: active.model,
+      baseUrl: active.base_url,
+      keyHint: active.key_hint,
+      status: active.status as ConnectionStatus,
+      lastTestedAt: active.last_tested_at,
+      updatedAt: active.updated_at,
+      configs: rows,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to load AI configuration.',
     });
   }
+});
 
-  const existing = db
-    .prepare('SELECT * FROM user_api_configs WHERE user_id = ?')
-    .get(req.userId) as UserAIConfigRecord | undefined;
+router.post('/ai', requireAuth, async (req, res) => {
+  try {
+    const { provider, apiKey, model, baseUrl } = req.body as {
+      provider?: string;
+      apiKey?: string;
+      model?: string;
+      baseUrl?: string;
+    };
 
-  let encryptedKey = existing?.encrypted_api_key;
-  let keyHint = existing?.key_hint;
+    if (!provider || !VALID_PROVIDERS.includes(provider as AIProviderId)) {
+      return res.status(400).json({ error: 'Invalid AI provider selected.' });
+    }
 
-  if (apiKey && apiKey.trim().length > 0) {
-    if (apiKey.trim().length < 8) {
+    const typedProvider = provider as AIProviderId;
+    const cleanModel = (model || PROVIDER_DEFAULTS[typedProvider].defaultModel).trim();
+    if (!cleanModel || cleanModel.length > 120) {
+      return res.status(400).json({ error: 'Please provide a valid model name.' });
+    }
+
+    const cleanBaseUrl =
+      baseUrl?.trim() || PROVIDER_DEFAULTS[typedProvider].defaultBaseUrl;
+    if (typedProvider === 'custom' && !cleanBaseUrl) {
+      return res
+        .status(400)
+        .json({ error: 'Custom OpenAI-compatible API requires a Base URL.' });
+    }
+    if (cleanBaseUrl && !isValidBaseUrl(cleanBaseUrl)) {
+      return res.status(400).json({
+        error:
+          'Base URL must be a valid HTTPS URL (or http://localhost for local models).',
+      });
+    }
+
+    const trimmedKey = apiKey?.trim() || '';
+    if (trimmedKey && trimmedKey.length < 8) {
       return res.status(400).json({ error: 'API key appears too short.' });
     }
-    encryptedKey = encryptApiKey(apiKey.trim());
-    keyHint = maskApiKey(apiKey.trim());
+
+    // Check if an existing configuration already exists for this user + provider
+    const userSb = createUserSupabaseClient(req.accessToken!);
+    const { data: existingRow } = await userSb
+      .from('user_api_keys')
+      .select('id, key_hint')
+      .eq('provider', typedProvider)
+      .eq('model', cleanModel)
+      .maybeSingle();
+
+    if (!trimmedKey && !existingRow) {
+      // Check if user has any key for this provider to allow model-switching without re-entering key
+      const { data: sameProvider } = await userSb
+        .from('user_api_keys')
+        .select('id, key_hint')
+        .eq('provider', typedProvider)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (!sameProvider) {
+        return res.status(400).json({ error: 'API key is required.' });
+      }
+
+      if (!hasSupabaseSecretKey) {
+        return res.status(503).json({
+          error:
+            'SUPABASE_SECRET_KEY is not configured in .env.local for server-side key management.',
+        });
+      }
+
+      const admin = getAdminSupabaseClient();
+      const { data: secretRows, error: secErr } = await admin.rpc(
+        'get_user_api_key_secret',
+        { p_user_id: req.userId!, p_key_id: sameProvider.id },
+      );
+      if (secErr || !secretRows?.[0]?.encrypted_api_key) {
+        return res.status(400).json({ error: 'API key is required.' });
+      }
+
+      const { error: upsertErr } = await admin.rpc('upsert_user_api_key_secret', {
+        p_user_id: req.userId!,
+        p_provider: typedProvider,
+        p_model: cleanModel,
+        p_base_url: cleanBaseUrl,
+        p_encrypted_api_key: secretRows[0].encrypted_api_key,
+        p_key_hint: sameProvider.key_hint,
+        p_set_active: true,
+      });
+      if (upsertErr) throw upsertErr;
+    } else {
+      const admin = getAdminSupabaseClient();
+      const encryptedKey = trimmedKey ? encryptApiKey(trimmedKey) : '';
+      const keyHint = trimmedKey ? maskApiKey(trimmedKey) : existingRow?.key_hint || '';
+
+      const { error: upsertErr } = await admin.rpc('upsert_user_api_key_secret', {
+        p_user_id: req.userId!,
+        p_provider: typedProvider,
+        p_model: cleanModel,
+        p_base_url: cleanBaseUrl,
+        p_encrypted_api_key: encryptedKey,
+        p_key_hint: keyHint,
+        p_set_active: true,
+      });
+      if (upsertErr) throw upsertErr;
+    }
+
+    const { data: updated } = await userSb
+      .from('user_api_keys')
+      .select('provider, model, base_url, key_hint, status, last_tested_at, updated_at')
+      .eq('is_active', true)
+      .maybeSingle();
+
+    return res.json({
+      configured: Boolean(updated),
+      provider: (updated?.provider as AIProviderId) || typedProvider,
+      model: updated?.model || cleanModel,
+      baseUrl: updated?.base_url || cleanBaseUrl,
+      keyHint: updated?.key_hint || null,
+      status: (updated?.status as ConnectionStatus) || 'Not Configured',
+      lastTestedAt: updated?.last_tested_at || null,
+      updatedAt: updated?.updated_at || new Date().toISOString(),
+    } satisfies SafeAIConfigResponse);
+  } catch (err) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to save API configuration.',
+    });
   }
-
-  if (!encryptedKey || !keyHint) {
-    return res.status(400).json({ error: 'API key is required.' });
-  }
-
-  const now = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO user_api_configs (
-      user_id, provider, model, base_url, encrypted_api_key, key_hint, status, last_tested_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, 'Not Configured', NULL, ?)
-    ON CONFLICT(user_id) DO UPDATE SET
-      provider = excluded.provider,
-      model = excluded.model,
-      base_url = excluded.base_url,
-      encrypted_api_key = excluded.encrypted_api_key,
-      key_hint = excluded.key_hint,
-      status = CASE
-        WHEN excluded.encrypted_api_key != user_api_configs.encrypted_api_key
-          OR excluded.provider != user_api_configs.provider
-        THEN 'Not Configured'
-        ELSE user_api_configs.status
-      END,
-      updated_at = excluded.updated_at`,
-  ).run(
-    req.userId,
-    typedProvider,
-    cleanModel,
-    cleanBaseUrl,
-    encryptedKey,
-    keyHint,
-    now,
-  );
-
-  const updated = db
-    .prepare('SELECT * FROM user_api_configs WHERE user_id = ?')
-    .get(req.userId) as UserAIConfigRecord;
-
-  return res.json({
-    configured: true,
-    provider: updated.provider,
-    model: updated.model,
-    baseUrl: updated.base_url,
-    keyHint: updated.key_hint,
-    status: updated.status,
-    lastTestedAt: updated.last_tested_at,
-    updatedAt: updated.updated_at,
-  } satisfies SafeAIConfigResponse);
 });
 
 router.post('/ai/test', async (req, res) => {
+  if (req.invalidToken) {
+    return res
+      .status(401)
+      .json({ error: 'Invalid or expired session. Please log in again.' });
+  }
+
   const { provider, apiKey, model, baseUrl } = req.body as {
     provider?: string;
     apiKey?: string;
@@ -167,51 +220,62 @@ router.post('/ai/test', async (req, res) => {
     baseUrl?: string;
   };
 
-  const existing = db
-    .prepare('SELECT * FROM user_api_configs WHERE user_id = ?')
-    .get(req.userId) as UserAIConfigRecord | undefined;
+  let targetProvider = provider as AIProviderId | undefined;
+  let targetModel = model?.trim();
+  let targetBaseUrl = baseUrl?.trim();
+  let plainKey = apiKey?.trim();
+  let activeKeyId: string | null = null;
 
-  const targetProvider = (provider || existing?.provider) as AIProviderId | undefined;
+  // If authenticated and no raw key was sent, retrieve own encrypted key via backend-only RPC
+  if (!plainKey && !req.isGuest && req.userId && hasSupabaseSecretKey) {
+    const admin = getAdminSupabaseClient();
+    const { data: secretRows } = await admin.rpc('get_user_api_key_secret', {
+      p_user_id: req.userId,
+      p_key_id: null,
+    });
+    const row = secretRows?.[0];
+    if (row) {
+      activeKeyId = row.id;
+      targetProvider = targetProvider || (row.provider as AIProviderId);
+      targetModel = targetModel || row.model;
+      targetBaseUrl = targetBaseUrl || row.base_url;
+      plainKey = decryptApiKey(row.encrypted_api_key);
+    }
+  }
+
   if (!targetProvider || !VALID_PROVIDERS.includes(targetProvider)) {
     return res.status(400).json({ error: 'Select a valid AI provider first.' });
   }
 
-  const targetModel = (
-    model ||
-    existing?.model ||
-    PROVIDER_DEFAULTS[targetProvider].defaultModel
-  ).trim();
+  const finalModel = targetModel || PROVIDER_DEFAULTS[targetProvider].defaultModel;
+  const finalBaseUrl =
+    targetBaseUrl || PROVIDER_DEFAULTS[targetProvider].defaultBaseUrl;
 
-  const targetBaseUrl =
-    baseUrl?.trim() ||
-    existing?.base_url ||
-    PROVIDER_DEFAULTS[targetProvider].defaultBaseUrl;
-
-  if (targetBaseUrl && !isValidBaseUrl(targetBaseUrl)) {
+  if (finalBaseUrl && !isValidBaseUrl(finalBaseUrl)) {
     return res.status(400).json({ error: 'Invalid Base URL.' });
   }
 
-  let plainKey = apiKey?.trim();
-  if (!plainKey && existing) {
-    plainKey = decryptApiKey(existing.encrypted_api_key);
-  }
-
   if (!plainKey) {
-    return res.status(400).json({ error: 'Enter an API key to test the connection.' });
+    return res
+      .status(400)
+      .json({ error: 'Enter an API key to test the connection.' });
   }
 
   const adapter = PROVIDER_ADAPTERS[targetProvider];
   const result = await adapter.testConnection({
     apiKey: plainKey,
-    model: targetModel,
-    baseUrl: targetBaseUrl,
+    model: finalModel,
+    baseUrl: finalBaseUrl,
   });
 
   const now = new Date().toISOString();
-  if (existing && !apiKey?.trim()) {
-    db.prepare(
-      'UPDATE user_api_configs SET status = ?, last_tested_at = ? WHERE user_id = ?',
-    ).run(result.status, now, req.userId);
+  if (!req.isGuest && req.userId && activeKeyId && !apiKey?.trim() && hasSupabaseSecretKey) {
+    const admin = getAdminSupabaseClient();
+    await admin
+      .from('user_api_keys')
+      .update({ status: result.status, last_tested_at: now, updated_at: now })
+      .eq('id', activeKeyId)
+      .eq('user_id', req.userId);
   }
 
   return res.json({
@@ -223,9 +287,20 @@ router.post('/ai/test', async (req, res) => {
   });
 });
 
-router.delete('/ai', (req, res) => {
-  db.prepare('DELETE FROM user_api_configs WHERE user_id = ?').run(req.userId);
-  return res.json({ removed: true });
+router.delete('/ai', requireAuth, async (req, res) => {
+  try {
+    const sb = createUserSupabaseClient(req.accessToken!);
+    const { error } = await sb
+      .from('user_api_keys')
+      .delete()
+      .eq('user_id', req.userId!);
+    if (error) throw error;
+    return res.json({ removed: true });
+  } catch (err) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to remove API key.',
+    });
+  }
 });
 
 export default router;

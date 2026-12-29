@@ -4,12 +4,15 @@ import {
   BarChart3,
   Bot,
   CalendarClock,
+  LogIn,
 } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 import type { RouteId } from '../types/dashboard';
 
 interface PlaceholderViewProps {
   route: RouteId;
   onBackToDashboard: () => void;
+  onNavigate?: (route: RouteId) => void;
 }
 
 const ROUTE_META: Partial<
@@ -52,10 +55,14 @@ const ROUTE_META: Partial<
 export const PlaceholderView: React.FC<PlaceholderViewProps> = ({
   route,
   onBackToDashboard,
+  onNavigate,
 }) => {
+  const { isAuthenticated } = useAuth();
   const meta = ROUTE_META[route];
   if (!meta) return null;
   const { Icon } = meta;
+
+  const requiresAccountForAiTeacher = route === 'ai-teacher' && !isAuthenticated;
 
   return (
     <div className="flex min-h-[60vh] flex-col items-center justify-center rounded-2xl border border-black/8 bg-white p-8 text-center shadow-xs dark:border-white/[0.07] dark:bg-[#151916]">
@@ -71,16 +78,30 @@ export const PlaceholderView: React.FC<PlaceholderViewProps> = ({
         {meta.title}
       </h1>
       <p className="mt-2 max-w-md text-[14px] leading-relaxed text-[#5c655b] dark:text-[#98a296]">
-        {meta.description}
+        {requiresAccountForAiTeacher
+          ? 'AI Teacher sessions save your conversation history securely to your cloud account. Sign in or register to start an AI Teacher session.'
+          : meta.description}
       </p>
-      <button
-        type="button"
-        onClick={onBackToDashboard}
-        className="mt-6 inline-flex items-center gap-2 rounded-xl bg-[#8eb839] px-5 py-2.5 text-[13.5px] font-semibold text-[#0f1608] transition-all hover:bg-[#9ec947] dark:bg-[#b5d95b] dark:hover:bg-[#c3e46d]"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Back to Dashboard
-      </button>
+      <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+        {requiresAccountForAiTeacher && onNavigate && (
+          <button
+            type="button"
+            onClick={() => onNavigate('login')}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#8b5cf6] px-5 py-2.5 text-[13.5px] font-semibold text-white transition-all hover:bg-[#7c3aed]"
+          >
+            <LogIn className="h-4 w-4" />
+            Login to Start Session
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onBackToDashboard}
+          className="inline-flex items-center gap-2 rounded-xl bg-[#8eb839] px-5 py-2.5 text-[13.5px] font-semibold text-[#0f1608] transition-all hover:bg-[#9ec947] dark:bg-[#b5d95b] dark:hover:bg-[#c3e46d]"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to Dashboard
+        </button>
+      </div>
     </div>
   );
 };

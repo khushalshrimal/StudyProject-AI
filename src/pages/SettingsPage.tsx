@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  CloudUpload,
   ExternalLink,
   Eye,
   EyeOff,
@@ -12,6 +13,8 @@ import {
   Trash2,
   WifiOff,
 } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
+import { guestDb } from '../lib/guestDb';
 import {
   api,
   formatModelDisplayName,
@@ -23,6 +26,7 @@ import {
 
 interface SettingsPageProps {
   onConfigUpdated?: (cfg: SafeAIConfig) => void;
+  onOpenSyncModal?: () => void;
 }
 
 const STATUS_BADGE: Record<
@@ -51,8 +55,13 @@ const STATUS_BADGE: Record<
   },
 };
 
-export const SettingsPage: React.FC<SettingsPageProps> = ({ onConfigUpdated }) => {
+export const SettingsPage: React.FC<SettingsPageProps> = ({
+  onConfigUpdated,
+  onOpenSyncModal,
+}) => {
+  const { isAuthenticated, profile, user } = useAuth();
   const [loading, setLoading] = useState(true);
+  const [pendingGuestCount, setPendingGuestCount] = useState(0);
   const [config, setConfig] = useState<SafeAIConfig | null>(null);
 
   const [provider, setProvider] = useState<AIProviderId>('gemini');
@@ -96,10 +105,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onConfigUpdated }) =
       .finally(() => {
         if (mounted) setLoading(false);
       });
+    if (isAuthenticated) {
+      guestDb.getPendingSyncCounts().then((c) => {
+        if (mounted) setPendingGuestCount(c.total);
+      });
+    }
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [isAuthenticated]);
 
   const handleProviderSelect = (nextId: AIProviderId) => {
     setProvider(nextId);
@@ -213,7 +227,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onConfigUpdated }) =
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-full bg-[#edf4de] px-3 py-1 text-[11px] font-semibold text-[#476418] dark:bg-[#232f1b] dark:text-[#bae068]">
               <ShieldCheck className="h-3.5 w-3.5" />
-              <span>Encrypted Server-Side Storage</span>
+              <span>
+                {isAuthenticated
+                  ? 'Encrypted Server-Side Storage'
+                  : 'Guest Mode · Browser-Encrypted Storage'}
+              </span>
             </div>
             <h1 className="font-display mt-2.5 text-2xl font-bold text-[#141714] dark:text-[#f2f5f0]">
               AI Provider &amp; API Configuration
@@ -221,6 +239,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onConfigUpdated }) =
             <p className="mt-1 text-[13.5px] text-[#5c655b] dark:text-[#98a296]">
               Bring your own API key. Switching between Gemini, Claude, NVIDIA, or OpenAI never changes Studyproject AI&apos;s notes design or Hinglish quality.
             </p>
+            {isAuthenticated && (
+              <p className="mt-1.5 text-[12px] text-[#5f841d] dark:text-[#a9d155]">
+                Signed in as {profile?.full_name || user?.email} ({user?.email})
+              </p>
+            )}
           </div>
 
           <span
@@ -475,9 +498,34 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onConfigUpdated }) =
         </div>
 
         <p className="text-[11.5px] text-[#757e73] dark:text-[#7c867a]">
-          Security note: API keys are encrypted with AES-256-GCM on the server and are never stored in browser storage or returned to the frontend. You are responsible for your selected provider&apos;s API usage and billing.
+          {isAuthenticated
+            ? 'Security note: API keys are encrypted with AES-256-GCM on the server and are never stored in browser storage or returned to the frontend.'
+            : 'Guest mode security note: Keys saved as a guest are encrypted locally with WebCrypto AES-GCM in IndexedDB, which is less isolated than server-side encryption. Sign in for server-side AES-256-GCM storage.'}
         </p>
       </form>
+
+      {isAuthenticated && pendingGuestCount > 0 && onOpenSyncModal && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#8eb839]/35 bg-[#f4f8ec] p-5 dark:border-[#a9d155]/25 dark:bg-[#172014]">
+          <div className="flex items-center gap-3">
+            <CloudUpload className="h-5 w-5 text-[#5f841d] dark:text-[#bae068]" />
+            <div>
+              <div className="text-[14px] font-semibold text-[#141714] dark:text-[#f2f5f0]">
+                Local Guest Data Available ({pendingGuestCount} item{pendingGuestCount === 1 ? '' : 's'})
+              </div>
+              <p className="text-[12.5px] text-[#5c655b] dark:text-[#98a296]">
+                Sync your locally saved notes and attendance reports to your cloud account.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenSyncModal}
+            className="rounded-xl bg-[#8eb839] px-4 py-2 text-[13px] font-semibold text-[#0f1608] hover:bg-[#9ec947] dark:bg-[#b5d95b]"
+          >
+            Sync My Data
+          </button>
+        </div>
+      )}
     </div>
   );
 };

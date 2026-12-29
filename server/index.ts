@@ -1,12 +1,12 @@
-import 'dotenv/config';
+import './env.ts';
 import cors from 'cors';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
-import { db } from './db.ts';
-import { userContextMiddleware } from './middleware/userContext.ts';
+import { createUserSupabaseClient } from './lib/supabase.ts';
+import { requireAuth, userContextMiddleware } from './middleware/userContext.ts';
+import attendanceRouter from './routes/attendance.ts';
 import notesRouter from './routes/notes.ts';
 import settingsRouter from './routes/settings.ts';
-import attendanceRouter from './routes/attendance.ts';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -27,17 +27,21 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'studyproject-ai-engine' });
 });
 
-app.get('/api/activity', (req, res) => {
-  const rows = db
-    .prepare(
-      `SELECT id, title, category, created_at
-       FROM activity_logs
-       WHERE user_id = ?
-       ORDER BY created_at DESC
-       LIMIT 15`,
-    )
-    .all(req.userId);
-  res.json({ activity: rows });
+app.get('/api/activity', requireAuth, async (req, res) => {
+  try {
+    const sb = createUserSupabaseClient(req.accessToken!);
+    const { data, error } = await sb
+      .from('activity_logs')
+      .select('id, title, category, created_at')
+      .order('created_at', { ascending: false })
+      .limit(15);
+    if (error) throw error;
+    return res.json({ activity: data || [] });
+  } catch (err) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to load activity.',
+    });
+  }
 });
 
 app.use('/api/settings/ai/test', aiLimiter);
@@ -54,7 +58,6 @@ app.use(
     res: express.Response,
     _next: express.NextFunction,
   ) => {
-    // Never log request bodies or secrets
     res.status(500).json({ error: err.message || 'Internal server error' });
   },
 );

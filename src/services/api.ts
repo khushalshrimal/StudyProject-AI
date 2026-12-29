@@ -1,4 +1,13 @@
 import type { NotesDocument } from '../../server/engine/schema';
+import { buildClientAttendanceDashboard } from '../lib/attendanceStats';
+import {
+  decryptGuestApiKey,
+  loadGuestEncryptedAIConfig,
+  removeGuestAIConfig,
+  saveGuestEncryptedAIConfig,
+} from '../lib/guestCrypto';
+import { guestDb } from '../lib/guestDb';
+import { supabase } from '../lib/supabase';
 
 export type AIProviderId = 'gemini' | 'claude' | 'nvidia' | 'openai' | 'custom';
 
@@ -237,37 +246,121 @@ export function formatModelDisplayName(modelId: string | null | undefined): stri
   return modelId;
 }
 
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  if (!supabase) return {};
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+async function isUserAuthenticated(): Promise<boolean> {
+  if (!supabase) return false;
+  const { data } = await supabase.auth.getSession();
+  return Boolean(data.session?.access_token);
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      ...authHeaders,
+      ...(init?.headers || {}),
+    },
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+    throw new Error(
+      (data as { error?: string }).error || `Request failed (${res.status})`,
+    );
   }
   return data as T;
 }
 
 export const api = {
-  getAIConfig: () => requestJson<SafeAIConfig>('/api/settings/ai'),
+  // ---- AI PROVIDER SETTINGS (Cloud when authenticated, WebCrypto IndexedDB when guest) ----
+  getAIConfig: async (): Promise<SafeAIConfig> => {
+    if (await isUserAuthenticated()) {
+      return requestJson<SafeAIConfig>('/api/settings/ai');
+    }
+    const guestCfg = await loadGuestEncryptedAIConfig();
+    if (!guestCfg) {
+      return {
+        configured: false,
+        provider: null,
+        model: null,
+        baseUrl: null,
+        keyHint: null,
+        status: 'Not Configured',
+        lastTestedAt: null,
+        updatedAt: null,
+      };
+    }
+    return {
+      configured: true,
+      provider: guestCfg.provider,
+      model: guestCfg.model,
+      baseUrl: guestCfg.baseUrl,
+      keyHint: guestCfg.keyHint,
+      status: 'Connected',
+      lastTestedAt: null,
+      updatedAt: guestCfg.updatedAt,
+    };
+  },
 
-  saveAIConfig: (payload: {
+  saveAIConfig: async (payload: {
     provider: AIProviderId;
     apiKey?: string;
     model: string;
     baseUrl?: string;
-  }) =>
-    requestJson<SafeAIConfig>('/api/settings/ai', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
+  }): Promise<SafeAIConfig> => {
+    if (await isUserAuthenticated()) {
+      return requestJson<SafeAIConfig>('/api/settings/ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    }
+    let keyToEncrypt = payload.apiKey?.trim() || '';
+    if (!keyToEncrypt) {
+      const existing = await decryptGuestApiKey();
+      if (existing && existing.provider === payload.provider) {
+        keyToEncrypt = existing.apiKey;
+      }
+    }
+    if (!keyToEncrypt) {
+      throw new Error('API key is required.');
+    }
+    const saved = await saveGuestEncryptedAIConfig({
+      provider: payload.provider,
+      model: payload.model,
+      baseUrl: payload.baseUrl,
+      apiKey: keyToEncrypt,
+    });
+    return {
+      configured: true,
+      provider: saved.provider,
+      model: saved.model,
+      baseUrl: saved.baseUrl,
+      keyHint: saved.keyHint,
+      status: 'Not Configured',
+      lastTestedAt: null,
+      updatedAt: saved.updatedAt,
+    };
+  },
 
-  testAIConnection: (payload: {
+  testAIConnection: async (payload: {
     provider: AIProviderId;
     apiKey?: string;
     model: string;
     baseUrl?: string;
-  }) =>
-    requestJson<{
+  }) => {
+    let apiKeyToTest = payload.apiKey?.trim();
+    if (!apiKeyToTest && !(await isUserAuthenticated())) {
+      const decrypted = await decryptGuestApiKey();
+      if (decrypted) apiKeyToTest = decrypted.apiKey;
+    }
+    return requestJson<{
       ok: boolean;
       status: ConnectionStatus;
       message: string;
@@ -276,17 +369,76 @@ export const api = {
     }>('/api/settings/ai/test', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
+      body: JSON.stringify({ ...payload, apiKey: apiKeyToTest }),
+    });
+  },
 
-  deleteAIConfig: () =>
-    requestJson<{ removed: boolean }>('/api/settings/ai', { method: 'DELETE' }),
+  deleteAIConfig: async () => {
+    if (await isUserAuthenticated()) {
+      return requestJson<{ removed: boolean }>('/api/settings/ai', {
+        method: 'DELETE',
+      });
+    }
+    await removeGuestAIConfig();
+    return { removed: true };
+  },
 
-  listNotes: () => requestJson<{ notes: SavedNoteSummary[] }>('/api/notes'),
+  // ---- NOTES (Cloud PostgreSQL when authenticated, IndexedDB when guest) ----
+  listNotes: async (): Promise<{ notes: SavedNoteSummary[] }> => {
+    if (await isUserAuthenticated()) {
+      return requestJson<{ notes: SavedNoteSummary[] }>('/api/notes');
+    }
+    const localNotes = await guestDb.listNotes();
+    return {
+      notes: localNotes.map((n) => ({
+        id: n.id,
+        subject: n.subject,
+        chapter: n.chapter,
+        topic: n.topic,
+        difficulty: n.difficulty,
+        notes_length: n.notes_length,
+        language_pref: n.language_pref,
+        provider_used: n.provider_used,
+        model_used: n.model_used,
+        title: n.title,
+        reading_progress: n.reading_progress,
+        is_completed: n.is_completed ? 1 : 0,
+        created_at: n.created_at,
+        updated_at: n.updated_at,
+      })),
+    };
+  },
 
-  getNote: (id: string) => requestJson<SavedNoteFull>(`/api/notes/${encodeURIComponent(id)}`),
+  getNote: async (id: string): Promise<SavedNoteFull> => {
+    if (await isUserAuthenticated()) {
+      return requestJson<SavedNoteFull>(
+        `/api/notes/${encodeURIComponent(id)}`,
+      );
+    }
+    const n = await guestDb.getNote(id);
+    if (!n) throw new Error('Note not found in local storage.');
+    const bms = await guestDb.getBookmarksForNote(id);
+    return {
+      id: n.id,
+      subject: n.subject,
+      chapter: n.chapter,
+      topic: n.topic,
+      difficulty: n.difficulty,
+      notes_length: n.notes_length,
+      language_pref: n.language_pref,
+      provider_used: n.provider_used,
+      model_used: n.model_used,
+      title: n.title,
+      reading_progress: n.reading_progress,
+      is_completed: n.is_completed ? 1 : 0,
+      created_at: n.created_at,
+      updated_at: n.updated_at,
+      document: n.notes_json,
+      bookmarks: bms.map((b) => b.section_id),
+    };
+  },
 
-  updateNote: (
+  updateNote: async (
     id: string,
     patch: {
       title?: string;
@@ -294,36 +446,150 @@ export const api = {
       is_completed?: boolean;
       bookmarks?: string[];
     },
-  ) =>
-    requestJson<{ ok: boolean }>(`/api/notes/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
-    }),
+  ) => {
+    if (await isUserAuthenticated()) {
+      return requestJson<{ ok: boolean }>(
+        `/api/notes/${encodeURIComponent(id)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        },
+      );
+    }
+    await guestDb.updateNote(id, {
+      title: patch.title,
+      reading_progress: patch.reading_progress,
+      is_completed: patch.is_completed,
+    });
+    if (Array.isArray(patch.bookmarks)) {
+      await guestDb.setBookmarksForNote(id, patch.bookmarks);
+    }
+    return { ok: true };
+  },
 
-  deleteNote: (id: string) =>
-    requestJson<{ deleted: boolean }>(`/api/notes/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
+  deleteNote: async (id: string) => {
+    if (await isUserAuthenticated()) {
+      return requestJson<{ deleted: boolean }>(
+        `/api/notes/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+      );
+    }
+    await guestDb.deleteNote(id);
+    return { deleted: true };
+  },
 
-  getActivity: () => requestJson<{ activity: ActivityLogRow[] }>('/api/activity'),
+  // ---- ACTIVITY ----
+  getActivity: async (): Promise<{ activity: ActivityLogRow[] }> => {
+    if (await isUserAuthenticated()) {
+      return requestJson<{ activity: ActivityLogRow[] }>('/api/activity');
+    }
+    const local = await guestDb.listActivity();
+    return {
+      activity: local.map((a) => ({
+        id: a.id,
+        title: a.title,
+        category: a.category,
+        created_at: a.created_at,
+      })),
+    };
+  },
 
-  getAttendance: () => requestJson<AttendanceDashboardData>('/api/attendance'),
+  // ---- ATTENDANCE ----
+  getAttendance: async (): Promise<AttendanceDashboardData> => {
+    if (await isUserAuthenticated()) {
+      return requestJson<AttendanceDashboardData>('/api/attendance');
+    }
+    const settings = await guestDb.getAttendanceSettings();
+    const { reports, subjects } = await guestDb.listAttendanceReports();
+    const active = reports.find((r) => r.is_active) || null;
+    const activeRecords: AttendanceRecord[] = active
+      ? subjects
+          .filter((s) => s.report_id === active.id)
+          .map((s) => ({
+            subjectCode: s.subject_code,
+            subjectName: s.subject_name,
+            subjectType: s.subject_type,
+            present: s.present,
+            od: s.od,
+            makeup: s.makeup,
+            absent: s.absent,
+            percentage: s.percentage,
+          }))
+      : [];
 
-  updateAttendanceSettings: (payload: {
+    const computed =
+      activeRecords.length > 0
+        ? buildClientAttendanceDashboard(
+            activeRecords,
+            settings.overall_policy,
+            settings.min_attendance_percentage,
+          )
+        : null;
+
+    return {
+      settings: {
+        minPercentage: settings.min_attendance_percentage,
+        overallPolicy: settings.overall_policy,
+      },
+      activeReport: active
+        ? {
+            id: active.id,
+            sourceType: active.source_type,
+            fileName: active.file_name,
+            createdAt: active.created_at,
+            records: computed?.enrichedRecords || activeRecords,
+          }
+        : null,
+      summary: computed?.summary || null,
+      insights: computed?.insights || [],
+      alerts: computed?.alerts || [],
+      history: reports.map((r) => ({
+        id: r.id,
+        sourceType: r.source_type,
+        fileName: r.file_name,
+        subjectCount: r.subject_count,
+        overallPercentage: r.overall_percentage ?? 0,
+        isActive: r.is_active,
+        createdAt: r.created_at,
+        records: subjects
+          .filter((s) => s.report_id === r.id)
+          .map((s) => ({
+            subjectCode: s.subject_code,
+            subjectName: s.subject_name,
+            subjectType: s.subject_type,
+            present: s.present,
+            od: s.od,
+            makeup: s.makeup,
+            absent: s.absent,
+            percentage: s.percentage,
+          })),
+      })),
+    };
+  },
+
+  updateAttendanceSettings: async (payload: {
     minPercentage: number;
     overallPolicy: OverallPolicy;
-  }) =>
-    requestJson<{ minPercentage: number; overallPolicy: OverallPolicy }>(
-      '/api/attendance/settings',
-      {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      },
-    ),
+  }) => {
+    if (await isUserAuthenticated()) {
+      return requestJson<{ minPercentage: number; overallPolicy: OverallPolicy }>(
+        '/api/attendance/settings',
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+      );
+    }
+    await guestDb.saveAttendanceSettings(
+      payload.minPercentage,
+      payload.overallPolicy,
+    );
+    return payload;
+  },
 
-  extractAttendance: (file: File) => {
+  extractAttendance: async (file: File) => {
     const fd = new FormData();
     fd.append('file', file);
     return requestJson<AttendanceExtractionResult>('/api/attendance/extract', {
@@ -339,37 +605,85 @@ export const api = {
       body: JSON.stringify({ text }),
     }),
 
-  confirmAttendance: (payload: {
+  confirmAttendance: async (payload: {
     records: AttendanceRecord[];
     sourceType: AttendanceSourceType;
     fileName?: string;
     allowDuplicate?: boolean;
-  }) =>
-    requestJson<{ saved: boolean; id: string }>('/api/attendance/confirm', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
+  }) => {
+    if (await isUserAuthenticated()) {
+      return requestJson<{ saved: boolean; id: string }>(
+        '/api/attendance/confirm',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+      );
+    }
+    const settings = await guestDb.getAttendanceSettings();
+    const computed = buildClientAttendanceDashboard(
+      payload.records,
+      settings.overall_policy,
+      settings.min_attendance_percentage,
+    );
+    const saved = await guestDb.saveAttendanceReport({
+      records: payload.records,
+      sourceType: payload.sourceType,
+      fileName: payload.fileName,
+      overallPercentage: computed.summary?.overallPercentage ?? 0,
+      policy: settings.overall_policy,
+      allowDuplicate: payload.allowDuplicate,
+    });
+    return { saved: true, id: saved.id };
+  },
 
-  activateAttendanceSnapshot: (id: string) =>
-    requestJson<{ activated: boolean }>(
-      `/api/attendance/history/${encodeURIComponent(id)}/activate`,
-      { method: 'POST' },
-    ),
+  activateAttendanceSnapshot: async (id: string) => {
+    if (await isUserAuthenticated()) {
+      return requestJson<{ activated: boolean }>(
+        `/api/attendance/history/${encodeURIComponent(id)}/activate`,
+        { method: 'POST' },
+      );
+    }
+    await guestDb.activateAttendanceReport(id);
+    return { activated: true };
+  },
 
-  deleteAttendanceSnapshot: (id: string) =>
-    requestJson<{ deleted: boolean }>(
-      `/api/attendance/history/${encodeURIComponent(id)}`,
-      { method: 'DELETE' },
-    ),
+  deleteAttendanceSnapshot: async (id: string) => {
+    if (await isUserAuthenticated()) {
+      return requestJson<{ deleted: boolean }>(
+        `/api/attendance/history/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+      );
+    }
+    await guestDb.deleteAttendanceReport(id);
+    return { deleted: true };
+  },
 
   async generateNotesStream(
     formData: FormData,
     onProgress: (ev: { stage: string; percent: number; detail: string }) => void,
   ): Promise<{ noteId: string; providerUsed: string; modelUsed: string }> {
+    const authed = await isUserAuthenticated();
+    if (!authed) {
+      const guestCreds = await decryptGuestApiKey();
+      if (!guestCreds) {
+        throw new Error(
+          'API_NOT_CONFIGURED: Please configure your AI provider API key in Settings before generating notes.',
+        );
+      }
+      formData.append('guestProvider', guestCreds.provider);
+      formData.append('guestModel', guestCreds.model);
+      if (guestCreds.baseUrl) {
+        formData.append('guestBaseUrl', guestCreds.baseUrl);
+      }
+      formData.append('guestApiKey', guestCreds.apiKey);
+    }
+
+    const authHeaders = await getAuthHeaders();
     const res = await fetch('/api/notes/generate', {
       method: 'POST',
-      headers: { Accept: 'text/event-stream' },
+      headers: { Accept: 'text/event-stream', ...authHeaders },
       body: formData,
     });
 
@@ -380,7 +694,13 @@ export const api = {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
-    let result: { noteId: string; providerUsed: string; modelUsed: string } | null = null;
+    let donePayload: {
+      noteId?: string;
+      isGuest?: boolean;
+      document?: NotesDocument;
+      providerUsed: string;
+      modelUsed: string;
+    } | null = null;
 
     while (true) {
       const { value, done } = await reader.read();
@@ -403,16 +723,47 @@ export const api = {
         if (eventName === 'progress') {
           onProgress(parsed);
         } else if (eventName === 'done') {
-          result = parsed;
+          donePayload = parsed;
         } else if (eventName === 'error') {
           throw new Error(parsed.error || 'Generation failed.');
         }
       }
     }
 
-    if (!result) {
+    if (!donePayload) {
       throw new Error('Notes generation ended unexpectedly without a result.');
     }
-    return result;
+
+    // If guest mode, persist the generated note in IndexedDB locally
+    if (donePayload.isGuest && donePayload.document) {
+      const savedGuest = await guestDb.saveNote({
+        subject: String(formData.get('subject') || 'General Studies'),
+        chapter: String(
+          formData.get('chapter') || donePayload.document.chapterTitle,
+        ),
+        topic: String(formData.get('topic') || ''),
+        difficulty: String(formData.get('difficulty') || 'Exam-Oriented'),
+        notes_length: String(formData.get('length') || 'Detailed'),
+        language_pref: String(formData.get('language') || 'Hinglish'),
+        provider_used: donePayload.providerUsed,
+        model_used: donePayload.modelUsed,
+        document: donePayload.document,
+      });
+      return {
+        noteId: savedGuest.id,
+        providerUsed: donePayload.providerUsed,
+        modelUsed: donePayload.modelUsed,
+      };
+    }
+
+    if (!donePayload.noteId) {
+      throw new Error('Server did not return a saved note ID.');
+    }
+
+    return {
+      noteId: donePayload.noteId,
+      providerUsed: donePayload.providerUsed,
+      modelUsed: donePayload.modelUsed,
+    };
   },
 };
